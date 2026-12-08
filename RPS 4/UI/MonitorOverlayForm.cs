@@ -196,7 +196,7 @@ namespace RPS.UI
 
             using var font = new Font("Segoe UI", baseFontSize, FontStyle.Regular, GraphicsUnit.Pixel);
             using var smallFont = new Font("Segoe UI", baseFontSize * 0.85f, FontStyle.Regular, GraphicsUnit.Pixel);
-            using var clockFont = new Font("Segoe UI", baseFontSize * 2.1f, FontStyle.Light, GraphicsUnit.Pixel);
+            using var clockFont = new Font("Segoe UI Light", baseFontSize * 2.1f, FontStyle.Regular, GraphicsUnit.Pixel);
 
             if (_showFilename && !string.IsNullOrEmpty(_filenameText))
             {

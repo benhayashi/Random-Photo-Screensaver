@@ -152,7 +152,7 @@ namespace ExifTool
             waitHandle.Reset();
             try {
                 if (this.proc != null) this.proc.StandardInput.WriteLine("-stay_open\nFalse\n");
-            } catch (System.ObjectDisposedException ode) {
+            } catch (System.ObjectDisposedException) {
             }
             Wrapper.KillProcessAndChildren(this.proc);
             Status = Statuses.Stopped;

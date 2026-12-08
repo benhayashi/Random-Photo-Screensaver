@@ -103,8 +103,9 @@ namespace RPS
                 for (int i = 0; i < monitors.Length; i++)
                 {
                     if (monitors[i] == null) continue;
+                    int monOffset = monitors[i].offset;
                     appConfig.Set("historyM" + i, JsonSerializer.Serialize(monitors[i].historyLastEntries(keep)));
-                    appConfig.Set("historyOffsetM" + i, monitors[i].offset.ToString());
+                    appConfig.Set("historyOffsetM" + i, monOffset.ToString());
                 }
             }
             if (!readOnly)
