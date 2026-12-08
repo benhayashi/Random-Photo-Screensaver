@@ -25,7 +25,7 @@ namespace RPS.Tests
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         CREATE TABLE Metadata (id INTEGER PRIMARY KEY, `all` TEXT, width INTEGER, height INTEGER, area INTEGER);
-                        INSERT INTO Metadata (id, `all`, width, height, area) VALUES (42, 'Camera\tSony', 3840, 2160, 8294400);";
+                        INSERT INTO Metadata (id, `all`, width, height, area) VALUES (42, 'Camera' || char(9) || 'Sony', 3840, 2160, 8294400);";
                     cmd.ExecuteNonQuery();
                 }
 
