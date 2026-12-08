@@ -44,7 +44,8 @@ namespace RPS.Tests
             }
             finally
             {
-                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+                SqliteConnection.ClearAllPools();
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
             }
         }
     }

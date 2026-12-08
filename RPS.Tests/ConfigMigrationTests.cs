@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Microsoft.Data.Sqlite;
 using RPS.Configuration;
 using Xunit;
 
@@ -72,7 +73,8 @@ namespace RPS.Tests
             }
             finally
             {
-                if (File.Exists(tempDb)) File.Delete(tempDb);
+                SqliteConnection.ClearAllPools();
+                try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
             }
         }
     }
