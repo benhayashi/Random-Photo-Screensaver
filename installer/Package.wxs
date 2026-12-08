@@ -1,0 +1,43 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Random Photo Screensaver"
+           Manufacturer="benhayashi (Fork of abScreensavers.com)"
+           Version="5.0.0.0"
+           UpgradeCode="9A8E3E67-4D2A-4D7E-A911-3F9B0E1D5B20"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Random Photo Screensaver is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Random Photo Screensaver" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="System64Folder">
+      <Component Id="ScreensaverStub" Guid="4B52A7D2-9F0E-4A31-91F2-C3128B6D2101">
+        <File Id="ScreensaverScr"
+              Source="$(var.PublishDir)\Random Photo Screensaver.scr"
+              Name="Random Photo Screensaver.scr"
+              KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\Random Photo Screensaver.scr" />
+      </Files>
+      <Component Id="RegistryEntries" Guid="6E38D2F1-21A4-482B-9E15-210A474A88B4">
+        <RegistryKey Root="HKLM" Key="Software\RandomPhotoScreensaver">
+          <RegistryValue Type="string" Name="installFolder" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="Software\abScreensavers.com\Random Photo Screensaver">
+          <RegistryValue Type="string" Name="installFolder" Value="[INSTALLFOLDER]" />
+        </RegistryKey>
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Random Photo Screensaver" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="ScreensaverStub" />
+    </Feature>
+  </Package>
+</Wix>

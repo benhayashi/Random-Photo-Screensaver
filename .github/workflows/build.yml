@@ -1,0 +1,71 @@
+name: Build & Package Windows Release
+
+on:
+  push:
+    branches: [ master, main, modernize ]
+  pull_request:
+    branches: [ master, main, modernize ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore "RPS 4.sln"
+
+      - name: Build solution (Release)
+        run: dotnet build "RPS 4.sln" -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test "RPS.Tests/RPS.Tests.csproj" -c Release --no-build --verbosity normal
+
+      - name: Publish self-contained x64 app & launcher
+        run: |
+          dotnet publish "RPS 4/RPS 4.csproj" -c Release -r win-x64 --self-contained true -o publish/app
+          dotnet publish "RPS Launcher/RPS Launcher/RPS Launcher.csproj" -c Release -r win-x64 --self-contained true -o publish/launcher
+          Copy-Item "publish/launcher/RPSLauncher.exe" "publish/app/Random Photo Screensaver.scr" -Force
+
+      - name: Download libmpv-2.dll (x86_64) for runtime bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "publish/app/vendor" | Out-Null
+          $release = Invoke-RestMethod "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match "mpv-dev-x86_64-.*\.7z" -and $_.name -notmatch "v3" } | Select-Object -First 1
+          if ($asset) {
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-dev.7z"
+            7z e mpv-dev.7z "libmpv-2.dll" -o"publish/app" -y | Out-Null
+          }
+
+      - name: Build WiX v5 MSI Installer
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          New-Item -ItemType Directory -Force -Path "installer/out" | Out-Null
+          wix build installer/Package.wxs -d PublishDir="publish/app" -arch x64 -o "installer/out/RandomPhotoScreensaver-5.0.0-x64.msi"
+
+      - name: Build Inno Setup EXE Installer
+        shell: pwsh
+        run: |
+          if (Get-Command iscc -ErrorAction SilentlyContinue) {
+            iscc /DPublishDir="..\publish\app" installer\setup.iss
+          } else {
+            Write-Host "Inno Setup (iscc) not preinstalled; skipping .exe build."
+          }
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RandomPhotoScreensaver-win-x64
+          path: |
+            publish/app/
+            installer/out/

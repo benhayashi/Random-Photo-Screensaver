@@ -1,722 +1,439 @@
 <!DOCTYPE html>
-<html lang="en" class="">
+<html lang="en" data-theme="dark">
 <head>
-	<title>Configure Random Photo Screensaver&trade;</title>
-	<meta http-equiv="X-UA-Compatible" content="IE=edge"/>
-	<script src="vendor/jquery-1.11.1.min.js" type="text/javascript"></script>
-	<script src="vendor/jquery-ui.min.js" type="text/javascript"></script>
-  <link rel="stylesheet" href="vendor/jquery-ui.min.css">
-	<link href="vendor/fancytree/dist/skin-win7/ui.fancytree.css" rel="stylesheet" type="text/css">
-	<script src="vendor/fancytree/dist/jquery.fancytree.js" type="text/javascript"></script>
-  <script src="vendor/fancytree/dist/src/jquery.fancytree.menu.js" type="text/javascript"></script>
-  <script src="vendor/fancytree/dist/src/jquery.fancytree.filter.js" type="text/javascript"></script>
-  <script src="js/jquery.fancytree.rps.js" type="text/javascript"></script>
-  <script src="vendor/jquery.highlight-4.js" type="text/javascript"></script>
-	<script src='vendor/spectrum/spectrum.js'></script>
-	<link rel='stylesheet' href='vendor/spectrum/spectrum.css' />
-
-	<script src="js/polyfill.js"></script>
-	<script src="js/config.js"></script>
-	<link rel="stylesheet" href="css/config.css"/>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Random Photo Screensaver ‚Äî Settings</title>
+  <link rel="stylesheet" href="css/config.css" />
 </head>
-<body class="">
-	<div id="donation"><a class="hideMessage" href="#">[X]</a>
-		<a id="donate" class="linkButton external" target="_top" href="http://www.abscreensavers.com/random-photo-screensaver/donation?source=RPS4">Donate</a>
-		Random Photo Screensaver&trade; is <strong>karmaware</strong> which can only exist with your support. You are <strong>urged</strong> to make a <a class="external" target="_top" href="http://www.abscreensavers.com/random-photo-screensaver/donation?source=RPS4">donation to the author</a> if you continue to use this software.
-		<div class="thankyou"><strong>Thank you for your support!</strong></div>
-	</div>
-	<div class="previewTip tips">Tip: You can also access the settings menu by pressing the 'S' key when the screensaver is running</div>
-	<div class="lowIEWarning tips">Internet Explorer 8 or greater is required, please <a class="external" target="_top" href="http://windows.microsoft.com/en-us/internet-explorer/download-ie">upgrade Internet Explorer</a>!</div>
-	<div id="update" class="note"></div>
-	<div id="navigation">
-		<h1>RPS <span id="version">4.#</span> <span id="versionIE">(IE: #.#)</span></h1>
-		<ul id="tabs">
-			<li class="current" data-tab="tabFolders"><a href="#">Folders</a></li>
-			<li data-tab="tabSlideshow" title="Slide show speed, ordering and transition effects"><a href="#">Slideshow</a></li>
-			<li data-tab="tabFilters"><a href="#">Filters</a></li>
-			<li data-tab="tabMedia"><a href="#">Media</a></li>
-			<li data-tab="tabMetadata"><a href="#">Metadata</a></li>
-			<li data-tab="tabWallpaper"><a href="#">Wallpaper</a></li>
-			<li data-tab="tabMonitors"><a href="#">Monitors</a></li>
-			<li data-tab="tabInput"><a href="#">Keyboard and mouse</a></li>
-			<li data-tab="tabUpdates"><a href="#">Updates</a></li>
-			<li data-tab="tabShortcuts"><a href="#">Shortcut keys</a></li>
-			<li class="spacer" data-tab="tabCredits"><a href="#">Credits</a></li>
-		</ul>
-	</div>
-	<div id="content">
-		<input id="search" type="text" placeholder="Search settings" aria-label="Search settings"/>
-		<form>
-			<ul id="tabs-content">
-				<li class="set" id="tabFolders">
-					<h1>Folders</h1>
-					<div class="foldersTree">
-						<div id="tree">
-							<label class="tooltip" data-title="Right click on folder to exclude/include subfolders with that name.">Select folders (?)</label>
-							<div id="foldersFancyTree"></div>
-						</div>
-						<!--div>Selected keys: <span id="echoSelection3">-</span></div>
-						<div>Selected root keys: <span id="echoSelectionRootKeys3">-</span></div>
-						<div>Selected folders: <span id="echoSelectionFolders">-</span></div>
-						<div>Selected root nodes: <span id="echoSelectionRoots3">-</span></div-->
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">RPS <span id="appVersion" class="badge">5.0</span></div>
+        <div class="brand-sub">Modern Media Screensaver</div>
+      </div>
 
-						<!-- Definition of context menu -->
-						<ul id="myMenu" class="contextMenu ui-helper-hidden">
-							<li class="exclude"><a href="#exclude" title="Exclude all subfolders with the name '#subfolder#'"><span class="ui-icon ui-icon-closethick"></span>Exclude all '#subfolder#' subfolders</a></li>
-							<li class="include"><a href="#include" title="Remove exclusion of '#subfolder#' subfolders"><span class="ui-icon ui-icon-check"></span>Remove '#subfolder#' exclusion</a></li>
-						</ul>
-					</div>
-					<div id="textareas">
-						<div class="row">
-							<div class="wide">
-								<label for="folders">Folders (separate by new line)</label>
-								<textarea id="folders"></textarea>
-							</div>
-							<div class="narrow">
-								<label for="excludedSubfolders" title="(separate by new line)">Exclude subfolders</label>
-								<textarea id="excludedSubfolders">thumbs</textarea>
-							</div>
-						</div>
-					</div>
-					<div class="row">
-						<a class="expandSelected button" href="#">Show selected folders</a>
-						<a class="toggleTreeTextareas button" href="#" data-toggle="Back to treeview">Show folder list (for copy and paste)</a>
-						<span class="tooltip" data-title="To add network drives click 'Show folder list' button and copy and paste network paths.">Network drives (?)</span>
-					</div>
-					<div class="set">
-						<input type="checkbox" id="excludeAllSubfolders"/> <label for="excludeAllSubfolders" class="inline">Exclude all subfolders</label>
-					</div>
-					<div class="set">
-						<input type="checkbox" id="watchFolders"/> <label for="watchFolders" class="inline tooltip" data-title="Monitor folders and include files that are added, deleted or renamed in folder(s) whilst RPS is running. Usefull for networked drives or Dropbox type folders.">Watch folder(s) for changes</label>
-					</div>
-					<div class="keywords">directory directories location</div>
-					<div class="clear"></div>
+      <div class="search-box">
+        <input id="settingsSearch" type="search" placeholder="Search settings..." aria-label="Search settings" />
+      </div>
 
-					<div class="set advanced">
-						<h2>Hidden files and folders</h2>
-						<div class="note">Media database will be re-indexed after making changes to hidden files/folders settings.</div>
-						<input type="checkbox" id="ignoreHiddenFiles" checked /> <label for="ignoreHiddenFiles" class="tooltip inline" data-title="Files with system attribute hidden set are not shown.">Ignore hidden files (?)</label><br/>
-						<input type="checkbox" id="ignoreHiddenFolders" checked/> <label for="ignoreHiddenFolders"  class="tooltip inline" data-title="Folders with system attribute hidden set are not shown.">Ignore hidden folders (?)</label>
-					</div>
-				</li>
+      <nav class="nav-tabs" id="navTabs">
+        <button type="button" class="nav-tab active" data-tab="tabFolders">Folders</button>
+        <button type="button" class="nav-tab" data-tab="tabDisplayHdr">Display &amp; HDR</button>
+        <button type="button" class="nav-tab" data-tab="tabSlideshow">Slideshow &amp; Transitions</button>
+        <button type="button" class="nav-tab" data-tab="tabFilters">Orientation &amp; Filters</button>
+        <button type="button" class="nav-tab" data-tab="tabMedia">Media &amp; Codecs</button>
+        <button type="button" class="nav-tab" data-tab="tabMonitors">Monitors &amp; HUD</button>
+        <button type="button" class="nav-tab" data-tab="tabInput">Keyboard &amp; Mouse</button>
+        <button type="button" class="nav-tab" data-tab="tabWallpaper">Wallpaper</button>
+        <button type="button" class="nav-tab" data-tab="tabUpdates">Updates &amp; Shortcuts</button>
+      </nav>
 
-				<li class="set" id="tabSlideshow">
-					<div class="set">
-						<h1>Slideshow</h1>
-						<label>Display each photo for (seconds)</label>
-						<div class="column">
-							<label for="timeout">Minimum duration</label><input type="number" id="timeout" value="10"/>
-						</div>
-						<div class="column">
-							<label for="timeoutMax">Maximum duration</label><input type="number" id="timeoutMax" value="20"/>
-						</div>
-						<div class="line">
-							<label class="left tooltip" for="variableTimeout" data-title="Enable to vary how long each image is shown."><input type="checkbox" id="variableTimeout" checked /> Use variable durations (?)</label>
-						</div>
-						<div class="multiOnly">
-							<label>Synchronise multi-monitors</label>
-							<div id="syncScreens" class="inline">
-								<label for="syncScreensTrue"><input type="radio" id="syncScreensTrue" name="syncScreens" value="true" checked/> Yes</label>
-								<label for="syncScreensFalse"><input type="radio" id="syncScreensFalse" name="syncScreens" value="false"/> No</label>
-							</div>
-							<div class="keywords">two three four dual screens triple displays multiple</div>
-						</div>
-						<div class="keywords">timer seconds change time-out</div>
-						<div class="clear"></div>
-					</div>
-					<div class="set">
-						<h2>Order of slideshow</h2>
-						<div id="order" class="inline">
-							<label for="orderRandom"><input type="radio" id="orderRandom" name="order" value="1" checked /> Random</label>
-							<label for="orderSequential"><input type="radio" id="orderSequential" name="order" value="0"/> Sequential</label>
-						</div>
-						<div class="keywords">sort ordering sorting sort by</div>
-						<div class="clear"></div>
-					</div>
-					<div class="set">
-						<h3>Sort by</h3>
-						<div id="sortBy">
-							<label for="sortByPath"><input type="radio" id="sortByPath" name="sortBy" value="path" checked/> Path and filename</label>
-							<label for="sortByCreation"><input type="radio" id="sortByCreation" name="sortBy" value="created" checked /> File creation date and time</label>
-							<label for="sortByChanged"><input type="radio" id="sortByChanged" name="sortBy" value="modified"/> File change date and time</label>
-							<label for="sortBySize" title="For testing purposes only"><input type="radio" id="sortBySize" name="sortBy" value="size"/> Sort by filesize</label>
-						</div>
-						<h3>Direction</h3>
-						<div id="sortDirection" class="inline">
-							<label for="sortDirectionAsc" title="Lowest to highest"><input type="radio" id="sortDirectionAsc" name="sortDirection" value="asc" checked/> A-Z</label>
-							<label for="sortDirectionDesc" title="Highest to lowest"><input type="radio" id="sortDirectionDesc" name="sortDirection" value="desc"/> Z-A</label>
-						</div>
-						<div class="keywords">ascending descending reverse sort ordering sorting sort by</div>
-						<div class="clear"></div>
-					</div>
-					<div class="set">
-						<h2>Background</h2>
-						<label for="backgroundImage"><input type="checkbox" id="backgroundImage" checked/> Use image as background</label>
-						<label for="imageShadow"><input type="checkbox" id="imageShadow" checked/> Add drop shadow to image</label>
-						<div class="onlyIE8 note">Background colour not supported in IE8</div>
-						<label for="backgroundColour"><input class="notIE8" type="text" id="backgroundColour" value="#c9daf8" /> Background colour</label>
-					</div>
-					<div class="set">
-						<h2>Effects</h2>
-						<div class="set">
-							<label for="useTransitions" class="tooltip" data-title="Unselecting option will default to quick fade effect."><input type="checkbox" id="useTransitions" checked/> Use selected transition effects</label>
-							<div id="transitions">
-								<div id="transitionsFancyTree"></div>
-							</div>
-							<label for="useTransitionsOnInput"><input type="checkbox" id="useTransitionsOnInput"/> Use transition effects when navigating by mouse or keyboard</label>
-						</div>
-						<div class="keywords">effects animations transitions</div>
-						<div class="clear"></div>
-					</div>
+      <div class="sidebar-footer">
+        <div id="dbStatusBadge" class="status-pill">Indexing...</div>
+        <button type="button" id="btnSaveClose" class="btn btn-primary btn-full">Save &amp; Close</button>
+      </div>
+    </aside>
 
-					<div class="set advanced">
-						<div class="set">
-							<h3>History</h3>
-							<label for="rememberLast">Remember <input type="number" id="rememberLast" value="10"/> last images for next session</label><br/>
-							<label for="maxHistory" class="tooltip" data-title="Unlimited max history size will eventually result in out of memory error.">Maximum random history size (?)</label><br/>
-							<input type="number" id="maxHistory" value="10000"/><br/>
-							<div class="keywords">previous old</div>
-						</div>
-						<div class="set">
-							<h3>GPU</h3>
-							<input type="checkbox" class="noAutoUpdate" id="gpuRendering"/> <label for="gpuRendering" class="tooltip" data-title="Requires restart of RPS">Use GPU rendering for IE (<a class="external" target="_top" href="https://msdn.microsoft.com/en-us/library/ee330731(v=vs.85).aspx#gpu_rendering">more info</a>)</label>
-							<div class="keywords">slow improve speed performance</div>
-						</div>
-						<div class="set">
-							<h3>Debug</h3>
-							<input type="checkbox" id="debugLog"/> <label for="debugLog" class="tooltip" data-title="Keep debug log of files loaded. Stored in 'C:\Users\[user name]\AppData\Local\Random Photo Screensaver\debug_#date#.txt'">Debug log</label>
-							<a id="debugLogLocation" href="#" class="button">Open log location in Explorer</a>
-							<div class="keywords">debugging</div>
-						</div>
-					</div>
+    <main class="main-area">
+      <header class="topbar">
+        <h1 id="pageTitle" class="page-title">Folders</h1>
+        <div class="topbar-controls">
+          <label class="inline-control">
+            <span>UI Scale</span>
+            <select id="uiScalePercent" data-setting="uiScalePercent">
+              <option value="0">Auto (OS DPI)</option>
+              <option value="100">100%</option>
+              <option value="125">125%</option>
+              <option value="150">150% (4K TV)</option>
+              <option value="175">175%</option>
+              <option value="200">200% (4K TV Large)</option>
+              <option value="250">250%</option>
+            </select>
+          </label>
+          <label class="inline-control">
+            <span>Theme</span>
+            <select id="uiTheme" data-setting="uiTheme">
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
+          </label>
+        </div>
+      </header>
 
-				</li>
+      <div class="content-scroll">
+        <!-- FOLDERS -->
+        <section class="tab-panel active" id="tabFolders">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h2>Media Folders</h2>
+                <p class="muted">Select folders containing your photos and videos. Subfolders are included automatically unless excluded.</p>
+              </div>
+              <button type="button" id="btnAddFolder" class="btn btn-primary">+ Add Folder‚Ä¶</button>
+            </div>
+            <div id="selectedFoldersList" class="folder-chips"></div>
+            <details class="mt-md">
+              <summary class="summary-toggle">Browse Folder Tree / Edit Raw Paths</summary>
+              <div class="tree-split mt-sm">
+                <div class="folder-tree-box" id="folderTree"></div>
+                <div>
+                  <label class="field-label" for="folders">Folder Paths (one per line)</label>
+                  <textarea id="folders" data-setting="folders" rows="6"></textarea>
+                  <label class="field-label mt-sm" for="excludedSubfolders">Excluded Subfolder Names (one per line)</label>
+                  <textarea id="excludedSubfolders" data-setting="excludedSubfolders" rows="3" placeholder="e.g. thumbnails"></textarea>
+                </div>
+              </div>
+            </details>
+          </div>
 
-				<li class="set" id="tabFilters">
-					<h1>Filters</h1>
-					<label for="useFilter"><input type="checkbox" id="useFilter"/> Use filters</label>
-					<a id="applyFilter" class="button" href="#">Apply filter</a> <a id="clearFilter" class="button" href="#">Clear filter</a>
-					<div class="note">Note: after making changes to Current filter below, click 'Apply filter' button above to test/use filter.</div>
-					<div class="clear"></div>
-					<label for="filter">Current filter</label>
-					<div id="filterLines" class="filterLines">
-						<!--div class="filterLine">
-							<div class="line">
-								<select id="clude_1">
-									<option value="0" selected>Include</option>
-									<option value="1">Exclude</option>
-								</select>
-								<select id="column_1" class="columns text">
-									<option value="path" class="text" selected>Path</option>
-									<option value="parentpath" class="text">Parent path</option>
-									<option value="filename" class="text">Filename</option>
-									<option value="Created" class="date">Created</option>
-								</select>
-								<select id="match_1" class="match text">
-									<option value="begin" class="text" selected>Begins with</option>
-									<option value="parentpath" class="text">Ends with</option>
-									<option value="filename" class="text">Containing</option>
-								</select>
-								<input type="text" id="value_1" value="Value" class="value"/>
-								<a class="remove_line button" title="Delete dimension" href="#">X</a>
-							</div>
-							<div class="connect">
-								<label for="connect_and_1"><input type="radio" id="connect_and_1" name="connect_1" value="and" checked/> and</label>
-								<label for="connect_or_1"><input type="radio" id="connect_or_1" name="connect_1" value="or"/> or</label>
-							</div>
-						</div-->
-					</div>
-					<div class="filterLines">
-						<div id="add_filter" class="filterLine">
-							<div class="line">
-							<a id="add_filter_dimension" class="button" title="Add a dimension" href="#">Add filter dimension</a>
-							</div>
-						</div>
-					</div>
-					<div class="filterSaving">
-						<label for="filterName">Filter name: </label><input type="text" id="filterName" value="Filter"/> <a id="saveFilter" class="button" href="#">Save filter</a>
-					</div>
-					<div id="filterHeading">
-						<div class="filter heading">
-							<div class="name">Filter name</div>
-							<div class="content">Filter content</div>
-						</div>
-					</div>
-					<div id="filters">
-					</div>
+          <div class="card">
+            <h2>Scanning Options</h2>
+            <div class="toggle-grid">
+              <label class="toggle"><input type="checkbox" id="watchFolders" data-setting="watchFolders" /> <span>Watch folders for added/deleted files</span></label>
+              <label class="toggle"><input type="checkbox" id="excludeAllSubfolders" data-setting="excludeAllSubfolders" /> <span>Top-level folders only (exclude all subfolders)</span></label>
+              <label class="toggle"><input type="checkbox" id="ignoreHiddenFiles" data-setting="ignoreHiddenFiles" /> <span>Ignore hidden files</span></label>
+              <label class="toggle"><input type="checkbox" id="ignoreHiddenFolders" data-setting="ignoreHiddenFolders" /> <span>Ignore hidden folders</span></label>
+            </div>
+          </div>
+        </section>
 
-					<div class="advanced">
-						<label>The following SQL is used (display only)</label>
-						<input readonly disabled type="text" id="filter" value="`all` LIKE &quot;%Exposure Time	1/100&quot; || x'0d' || x'0a' || &quot;%&quot;;"/>
-						<input type="text" id="filterNrLines" value="0"/>
-						<div class="clear"><br/>
-							The following dimensions can be used in filters:
-							<ul>
-								<li><strong>[database column]</strong> [description]</li>
-								<li><strong>paths</strong> full path (folder and filename)</li>
-								<li><strong>parent paths</strong> folder path only</li>
-								<li><strong>filenames</strong> filename (including extension)</li>
-								<li><strong>created</strong> created date</li>
-								<li><strong>modified</strong> modified date</li>
-								<li><strong>metadata</strong> all metadata of media; each line contains metadata name tab (\t) metadata value</li>
-								<li><strong>size</strong> file size</li>
-								<li><strong>width</strong> width of the media in pixels</li>
-								<li><strong>height</strong> height of the media in pixels</li>
-								<li><strong>area</strong> pixel width x height of the media</li>
-							</ul>
-						</div>
-					</div>
-				</li>
+        <!-- DISPLAY & HDR -->
+        <section class="tab-panel" id="tabDisplayHdr">
+          <div class="card">
+            <h2>HDR &amp; SDR System Options</h2>
+            <p class="muted">Control how HDR10/HLG/Dolby Vision and SDR photos &amp; videos are rendered via Direct3D 11.</p>
+            <div class="form-grid">
+              <div class="field">
+                <label for="hdrMode">HDR / SDR Output Mode</label>
+                <select id="hdrMode" data-setting="hdrMode">
+                  <option value="auto">Auto (Match Windows Display HDR State)</option>
+                  <option value="sdr">SDR (Tone-map HDR content onto SDR display)</option>
+                  <option value="hdr">HDR (Output HDR &amp; map SDR onto HDR desktop)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="hdrToneMapping">HDR Tone-Mapping Curve</label>
+                <select id="hdrToneMapping" data-setting="hdrToneMapping">
+                  <option value="bt.2446a">ITU BT.2446a (Balanced, Recommended)</option>
+                  <option value="spline">Spline (Smooth highlights)</option>
+                  <option value="st2094-40">SMPTE ST.2094-40</option>
+                  <option value="hable">Hable Filmic</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sdrWhiteNits">SDR White Level on HDR Desktop (nits) ‚Äî <span id="sdrNitsLabel">Auto</span></label>
+                <input type="range" id="sdrWhiteNits" data-setting="sdrWhiteNits" min="0" max="400" step="10" />
+                <span class="hint">0 = Read Windows "SDR content brightness" slider automatically (80‚Äì400 nits manual).</span>
+              </div>
+            </div>
+          </div>
 
-				<li class="set" id="tabMedia">
-					<h1 id="images">Media</h1>
-					<div class="set">
-						<h2 id="images">Images</h2>
-							<div id="fitTo" class="inline subOptions"><label>Fit images to</label>
-								<div class="fitToContain">
-									<label for="stretchSmallImages" class="tooltip"  data-title="Can only be set if fit to contain is selected. With fit to cover images are automatically stretched."><input type="checkbox" id="stretchSmallImages"/> Stretch small images (?)</label>
-								</div>
-								<label for="fitToContain" class="tooltip" data-title="Scale image so it fits entirely on the display (background visible)."><input type="radio" id="fitToContain" name="fitTo" value="contain" checked /> contain (?)</label>
-								<label for="fitToCover" class="tooltip"  data-title="Scale image so that it covers the entire display (no background visible).">						<input type="radio" id="fitToCover" name="fitTo" value="cover"/> cover (?)</label>
-							</div>
-							<label for="exifRotate"><input type="checkbox" id="exifRotate" checked/> Rotate image based on EXIF orientation <span class="multiOnly"><br/></span>(if available<span class="multiOnly">, not applied to multi monitor panoramas</span>)</label>
-							<div class="keywords">photos photographs pictures</div>
-					</div>
-					<div class="set">
-						<h2>Videos</h2>
-						<div class="onlyIE8 note">Not all video types will play in IE8.</div>
-						<label for="stretchSmallVideos"><input type="checkbox" id="stretchSmallVideos" /> Stretch small videos</label>
-						<label for="showControls"><input type="checkbox" id="showControls" checked /> Show controls</label>
-						<div class="note">Enable '<a class="goToTab" data-highlight="#ignoreMouseLine, #mouseSensitivity" href="#input">Ignore mouse clicks</a>' in 'Keyboard and mouse' tab to allow control of videos<!--/a--></div>
-						<label for="videosLoop"><input type="checkbox" id="videosLoop" checked /> Loop videos</label>
-						<label for="videosMute"><input type="checkbox" id="videosMute" checked /> Mute videos</label>
-						<div id="videosPlay" class="inline">
-							<label>Play:</label>
-							<label class="notIE8" for="videosPlayWhole"><input type="radio" id="videosPlayEntire" name="videosPlay" value="entire"/> entire video</label>
-							<label class="notIE8" for="videosPlayClip"><input type="radio" id="videosPlayClip" name="videosPlay" value="clip" checked/> random section of video</label>
-							<div class="onlyIE8 note">option not supported in IE8</div>
-						</div>
-						<div class="multiOnly note">When entire video is selected other screens wait for video to end when '<a class="goToTab" data-highlight="#syncScreens" href="#slideshow">Synchronise monitors</a>' is enabled</a>.</div>
-						<div class="keywords">videos movies films</div>
-						<div class="clear"></div>
-					</div>
+          <div class="card">
+            <h2>Detected Displays</h2>
+            <div id="monitorColorList" class="monitor-cards"></div>
+          </div>
+        </section>
 
-					<div class="set">
-						<h2 id="RAW">RAW files</h2>
-						<div class="note">To display RAW files JPG versions are created and stored on your harddisk. Please note screensaver may slow down whilst images are being converted.</div>
-						<label for="rawUseConverter"><input type="checkbox" id="rawUseConverter"/> Show RAW files (cached as JPG)</label>
-						<div class="rawUseConverter">
-							<div class="noRaw">
-								<p>Raw converter not found. Please <a class="external" target="_top" href="http://sourceforge.net/projects/ufraw/files/latest/download?source=typ_redirect" >download and install UFRaw</a>, then click: <a id="detectUFRaw" class="button" href="#">Locate UFRaw installation</a><br/>
-								Or install your own favourite RAW file converter.</p>
-							</div>
-							<label for="rawConverter">Raw file converter</label>
-							<div class="browseFile"><input type="text" id="rawConverter" data-filter="Executable files (*.exe)|*.exe" value="" /><a id="rawConverterBrowse" class="button" href="#">Browse</a></div>
-						</div>
-						<div class="advanced">
-							<h2>Advanced settings</h2>
-							<div class="set">
-								<h3>Image extensions</h3>
-								<input type="text" id="imageExtensions" value=".gif .png .jpeg .jpg .bmp .wmp .svg" />
+        <!-- SLIDESHOW & TRANSITIONS -->
+        <section class="tab-panel" id="tabSlideshow">
+          <div class="card">
+            <h2>Timing &amp; Ordering</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="timeout">Minimum Display Duration (seconds)</label>
+                <input type="number" id="timeout" data-setting="timeout" min="1" max="3600" />
+              </div>
+              <div class="field">
+                <label for="timeoutMax">Maximum Display Duration (seconds)</label>
+                <input type="number" id="timeoutMax" data-setting="timeoutMax" min="1" max="3600" />
+              </div>
+              <div class="field">
+                <label for="order">Playback Order</label>
+                <select id="order" data-setting="order">
+                  <option value="1">Random</option>
+                  <option value="0">Sequential</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sortBy">Sequential Sort By</label>
+                <select id="sortBy" data-setting="sortBy">
+                  <option value="created">Creation Date</option>
+                  <option value="modified">Modified Date</option>
+                  <option value="path">Path &amp; Filename</option>
+                  <option value="size">File Size</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="variableTimeout" data-setting="variableTimeout" /> <span>Vary duration between min and max</span></label>
+              <label class="toggle"><input type="checkbox" id="syncScreens" data-setting="syncScreens" /> <span>Synchronize multi-monitor transitions</span></label>
+            </div>
+          </div>
 
-								<h3>Video extensions</h3>
-								<input type="text" id="videoExtensions" value=".avi .wmv .mov .mp4 .mpeg .mpg" />
-								<div class="keywords">filenames extensions types</div>
-							</div>
+          <div class="card">
+            <h2>Transitions &amp; Background</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="transitionMode">Transition Style</label>
+                <select id="transitionMode" data-setting="transitionMode">
+                  <option value="fade_to_black">Fade to Black (Default, Clean)</option>
+                  <option value="none">Instant Cut (No transition)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="transitionDurationMs">Fade Duration (ms) ‚Äî <span id="fadeMsLabel">600 ms</span></label>
+                <input type="range" id="transitionDurationMs" data-setting="transitionDurationMs" min="200" max="2000" step="50" />
+              </div>
+              <div class="field">
+                <label for="backgroundColour">Background Color</label>
+                <input type="color" id="backgroundColour" data-setting="backgroundColour" />
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="useTransitionsOnInput" data-setting="useTransitionsOnInput" /> <span>Use transition when navigating manually</span></label>
+              <label class="toggle"><input type="checkbox" id="useTransitions" data-setting="useTransitions" /> <span>Enable legacy extra transitions (off by default)</span></label>
+            </div>
+          </div>
+        </section>
 
-							<div class="rawUseConverter">
-								<div class="hasRaw">
-									<div class="set">
-										<h3>Raw image extensions</h3>
-										<input type="text" id="rawExtensions" value=".arw .bay .bmq .cr2 .crw .cs1 .dc2 .dcr .dng .fff .k25 .kdc .mos .mrw .nef .nrw .orf .pef .raf .rdc .rw2 .sr2 .srf .srw .x3f" />
-										<div class="keywords">filenames extensions types</div>
-									</div>
-								</div>
+        <!-- ORIENTATION & FILTERS -->
+        <section class="tab-panel" id="tabFilters">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h2>Orientation Filter</h2>
+                <p class="muted">Filter out portrait photos on landscape TVs, or match each monitor's orientation using EXIF-corrected dimensions.</p>
+              </div>
+              <span id="filterMatchBadge" class="badge badge-accent">Matching: ‚Äî</span>
+            </div>
 
-								<div class="set radioGroup">
-									<h3>RAW cache JPEG file location</h3>
-									<div id="rawLocation" class="radioGroup subOptions">
-										<label for="rawLocationSame"><input type="radio" name="rawLocation" id="rawLocationSame" value="same" checked /> Same folder as RAW file</label>
-										<label for="rawLocationSubfolder"><input type="radio" name="rawLocation" id="rawLocationSubfolder" value="subfolder" /> Subfolder in folder RAW file</label>
-										<div class="subOption rawLocationSubfolder">
-											<label for="rawSubfolder">Subfolder</label><input type="text" id="rawSubfolder" value="rawCache.rps" />
-										</div>
-										<label for="rawLocationSeparate"><input type="radio" name="rawLocation" id="rawLocationSeparate" value="separate" /> Seprate RAW files folder</label>
-										<div class="subOption rawLocationSeparate">
-											<div class="browseFolder"><label for="rawFolder">Use folder</label><input type="text" id="rawFolder" value="" /><a id="rawFolderBrowse" class="button" href="#">Browse</a>
-										</div>
-									</div>
-								</div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="orientationFilter">Show Orientations</label>
+                <select id="orientationFilter" data-setting="orientationFilter">
+                  <option value="all">All Orientations (Landscape &amp; Portrait)</option>
+                  <option value="landscape">Landscape Only (Width &gt; Height)</option>
+                  <option value="portrait">Portrait Only (Height &gt; Width)</option>
+                  <option value="square">Square Only (Width = Height)</option>
+                  <option value="match_monitor">Match Primary Monitor Orientation</option>
+                  <option value="custom_ratio">Custom Aspect Ratio Range</option>
+                </select>
+              </div>
+              <div class="field aspect-range-fields" id="aspectRangeFields">
+                <label for="minAspectRatio">Min Aspect Ratio (W/H)</label>
+                <input type="number" id="minAspectRatio" data-setting="minAspectRatio" step="0.05" min="0" placeholder="e.g. 1.33" />
+              </div>
+              <div class="field aspect-range-fields" id="aspectRangeMaxFields">
+                <label for="maxAspectRatio">Max Aspect Ratio (W/H)</label>
+                <input type="number" id="maxAspectRatio" data-setting="maxAspectRatio" step="0.05" min="0" placeholder="e.g. 2.40" />
+              </div>
+            </div>
+          </div>
 
-								<div id="rawCacheSize" class="inline">
-									<h3>Cached image size</h3>
-									<label for="rawCacheSizeMonitor"><input type="radio" id="rawCacheSizeMonitor" name="rawCacheSize" value="monitor" checked/>Biggest monitor (recommended)</label>
-									<label for="rawCacheSizeOriginal"><input type="radio" id="rawCacheSizeOriginal" name="rawCacheSize" value="original"/>Keep original size</label>
-								</div>
-								<div class="clear"></div>
-								<label for="rawConverterParams">Converter parameters <span class="note">(Use #RAW# #JPG# placeholders)</span></label>
-								<input type="text" id="rawConverterParams" value='--silent --exposure=auto --out-type=jpg --output="#JPG#" "#RAW#"' />
-							</div>
-						</div>
-						<div class="keywords">photos photographs pictures</div>
-						<div class="clear"></div>
-					</div>
-				</li>
+          <div class="card">
+            <h2>Custom SQL Filter (Advanced)</h2>
+            <label class="toggle mb-sm"><input type="checkbox" id="useFilter" data-setting="useFilter" /> <span>Enable custom SQL WHERE filter</span></label>
+            <div class="field">
+              <label for="filter">SQL WHERE Clause (columns: path, filename, size, created, modified, display_width, display_height, aspect_ratio, media_type, is_hdr, all)</label>
+              <textarea id="filter" data-setting="filter" rows="3" placeholder="e.g. media_type = 'image' AND display_width >= 1920"></textarea>
+            </div>
+            <div class="btn-row mt-sm">
+              <button type="button" id="btnApplyFilter" class="btn btn-primary">Apply &amp; Test Filter</button>
+              <button type="button" id="btnClearFilter" class="btn btn-secondary">Clear Custom Filter</button>
+            </div>
+            <div id="filterErrorMsg" class="error-text mt-sm"></div>
+          </div>
+        </section>
 
-				<li class="set" id="tabMetadata">
-					<h1>Metadata</h1>
-					<div class="set">
-						<!--input type="checkbox" id="indexMetadata"/> <label for="indexMetadata">Index metadata</label-->
-						<h2>Quick metadata</h2>
-						<textarea id="quickMetadata" wrap="off"><#{ExposureTime} | #><#{FNumber} | #><#{ISO} | #><#{FocalLength}#></textarea>
-						<!--input type="text" id="quickMetadata" value="<#{ExposureTime} | #><#{FNumber} | #><#{ISO} | #><#{FocalLength}#>"/-->
-						<div class="notes">See <a class="external" target="_top" href="http://www.sno.phy.queensu.ca/~phil/exiftool/TagNames/">ExifTool TagNames</a> for EXIF/IPTC and other meta tag names that may be used.<br/>
-						Press Ctrl + C when screensaver is running to copy available meta tag names and metadata to clipboard (close configuration screen first).</div>
+        <!-- MEDIA & CODECS -->
+        <section class="tab-panel" id="tabMedia">
+          <div class="card">
+            <h2>Photos &amp; HEIC / RAW Decoding</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="fitTo">Image Scaling Mode</label>
+                <select id="fitTo" data-setting="fitTo">
+                  <option value="contain">Contain (Show full image, black bars if needed)</option>
+                  <option value="cover">Cover (Fill entire screen, crop edges)</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="stretchSmallImages" data-setting="stretchSmallImages" /> <span>Stretch small images to fill screen</span></label>
+              <label class="toggle"><input type="checkbox" id="exifRotate" data-setting="exifRotate" /> <span>Auto-rotate using EXIF orientation</span></label>
+              <label class="toggle"><input type="checkbox" id="rawUseConverter" data-setting="rawUseConverter" /> <span>Decode Camera RAW files (.cr2, .cr3, .nef, .arw, .dng)</span></label>
+            </div>
+            <div class="field mt-sm">
+              <label for="imageExtensions">Supported Image Extensions</label>
+              <input type="text" id="imageExtensions" data-setting="imageExtensions" />
+            </div>
+          </div>
 
-						TODO MK Change link below to link to Monitor screen
+          <div class="card">
+            <h2>Videos (Hardware-Accelerated Native Frame Rate via libmpv)</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="videosPlay">Video Playback Mode</label>
+                <select id="videosPlay" data-setting="videosPlay">
+                  <option value="clip">Play random clip matching slide duration</option>
+                  <option value="entire">Play entire video</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="hwDecode" data-setting="hwDecode" /> <span>Hardware video decoding (D3D11VA / DXVA2)</span></label>
+              <label class="toggle"><input type="checkbox" id="videosMute" data-setting="videosMute" /> <span>Mute video audio</span></label>
+              <label class="toggle"><input type="checkbox" id="videosLoop" data-setting="videosLoop" /> <span>Loop short videos</span></label>
+              <label class="toggle"><input type="checkbox" id="stretchSmallVideos" data-setting="stretchSmallVideos" /> <span>Stretch small videos</span></label>
+            </div>
+            <div class="field mt-sm">
+              <label for="videoExtensions">Supported Video Extensions</label>
+              <input type="text" id="videoExtensions" data-setting="videoExtensions" />
+            </div>
+          </div>
+        </section>
 
-						<div class="note">You can toggle the metadata using the M key whilst RPS is running. '<a class="goToTab" data-highlight="#ignoreMouseLine, #mouseSensitivity" href="#input">Ignore mouse clicks</a>' in 'Keyboard and mouse' tab to allow control of videos<!--/a--></div>
-						<div class="keywords">metadata iptc xmp exif</div>
-					</div>
+        <!-- MONITORS & HUD -->
+        <section class="tab-panel" id="tabMonitors">
+          <div class="card">
+            <h2>Multi-Monitor Behavior</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="mmImages">Secondary Monitor Content</label>
+                <select id="mmImages" data-setting="mmImages">
+                  <option value="different">Different random media per monitor</option>
+                  <option value="same">Same media on all monitors</option>
+                  <option value="slide">Previous media (slideshow trail)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="clockM1">Primary Monitor Clock</label>
+                <select id="clockM1" data-setting="clockM1">
+                  <option value="none">Hidden</option>
+                  <option value="current">Current Time</option>
+                  <option value="elapsed">Elapsed Time</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="clockFormatM1">Clock Format (.NET Format)</label>
+                <input type="text" id="clockFormatM1" data-setting="clockFormatM1" placeholder="HH:mm" />
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="showFilenameM1" data-setting="showFilenameM1" /> <span>Show filename overlay (Toggle: F)</span></label>
+              <label class="toggle"><input type="checkbox" id="showQuickMetadataM1" data-setting="showQuickMetadataM1" /> <span>Show EXIF metadata overlay (Toggle: M)</span></label>
+              <label class="toggle"><input type="checkbox" id="showIndexProgressM1" data-setting="showIndexProgressM1" /> <span>Show indexing progress</span></label>
+            </div>
+            <div class="field mt-sm">
+              <label for="quickMetadata">Metadata Template</label>
+              <input type="text" id="quickMetadata" data-setting="quickMetadata" />
+            </div>
+          </div>
+        </section>
 
-					<div class="set">
-						<h2>ExifTool</h2>
-							<label for="exifTool">Location of ExifTool</label>
-						<input type="text" id="exifTool" value=".\vendor\exiftool.exe" />
-					</div>
+        <!-- KEYBOARD & MOUSE -->
+        <section class="tab-panel" id="tabInput">
+          <div class="card">
+            <h2>Exit &amp; Mouse Controls</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="mouseSensitivity">Mouse Movement Sensitivity</label>
+                <select id="mouseSensitivity" data-setting="mouseSensitivity">
+                  <option value="high">Sensitive (exit immediately)</option>
+                  <option value="medium">Normal</option>
+                  <option value="low">Insensitive (50px threshold)</option>
+                  <option value="none">Ignore mouse movement</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="externalEditor">External Editor Path (Ctrl + E)</label>
+                <div class="input-with-btn">
+                  <input type="text" id="externalEditor" data-setting="externalEditor" />
+                  <button type="button" id="btnBrowseEditor" class="btn btn-secondary">Browse‚Ä¶</button>
+                </div>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="ignoreMouseClick" data-setting="ignoreMouseClick" /> <span>Ignore mouse clicks</span></label>
+              <label class="toggle"><input type="checkbox" id="browseMouse" data-setting="browseMouse" /> <span>Use mouse buttons to browse (Left: Next, Right: Prev)</span></label>
+              <label class="toggle"><input type="checkbox" id="onlyEscapeExits" data-setting="onlyEscapeExits" /> <span>Only Escape key exits</span></label>
+              <label class="toggle"><input type="checkbox" id="deleteKey" data-setting="deleteKey" /> <span>Enable Delete key (move to Recycle Bin)</span></label>
+              <label class="toggle"><input type="checkbox" id="deleteKeyConfirmation" data-setting="deleteKeyConfirmation" /> <span>Confirm before deleting file</span></label>
+              <label class="toggle"><input type="checkbox" id="debugLog" data-setting="debugLog" /> <span>Write debug log</span></label>
+            </div>
+          </div>
+        </section>
 
-					<div class="set">
-						<h3>Image rotation</h3>
-						<label for="saveExifOnRotation"><input type="checkbox" id="saveExifOnRotation" checked/> Save Orientation to Exif in file</label>
-						<label for="backupExifOnRotation"><input type="checkbox" id="backupExifOnRotation" checked/> Backup before rotation (filename.bak)</label>
-						<div class="clear note important">
-							Please note: if filename.bak exists it isn't overwritten.
-						</div>
-						<div class="clear note">
-							Use following keys to rotate images(s)<br/>
-							[ rotate image 270&deg; CW<br/>
-							] rotate image 90&deg; CW<br/>
-							+ rotate image 180&deg;<br/>
-							<span class="mutliOnly"><br/>Select monitors with 1 ... 9 or 0 for all.</span>
-						<div class="keywords">turning rotate rotating</div>
-					</div>
+        <!-- WALLPAPER -->
+        <section class="tab-panel" id="tabWallpaper">
+          <div class="card">
+            <h2>Desktop Wallpaper</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="wallpaperChange">Update Desktop Wallpaper</label>
+                <select id="wallpaperChange" data-setting="wallpaperChange">
+                  <option value="never">Never</option>
+                  <option value="daily">Daily</option>
+                  <option value="run">After each screensaver run</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="wallpaperFitTo">Wallpaper Fit</label>
+                <select id="wallpaperFitTo" data-setting="wallpaperFitTo">
+                  <option value="contain">Contain</option>
+                  <option value="cover">Cover</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="wallpaperFilenames" data-setting="wallpaperFilenames" /> <span>Draw filename on wallpaper</span></label>
+              <label class="toggle"><input type="checkbox" id="wallpaperStretchSmall" data-setting="wallpaperStretchSmall" /> <span>Stretch small images</span></label>
+            </div>
+            <div class="btn-row mt-md">
+              <button type="button" id="btnResetWallpaper" class="btn btn-secondary">Reset Windows Wallpaper</button>
+              <button type="button" id="btnOpenAppData" class="btn btn-secondary">Open Data &amp; Logs Folder</button>
+            </div>
+          </div>
+        </section>
 
-					<div class="set">
-						<h3>Image rating</h3>
-						<label for="saveExifRating"><input type="checkbox" id="saveExifRating" checked/> Save Rating to Exif in file</label>
-						<label for="backupOnExifRating"><input type="checkbox" id="backupOnExifRating" checked/> Backup before rotation (filename.bak)</label>
-						<div class="clear note important">
-							Please note: if filename.bak exists it isn't overwritten.
-						</div>
-						<div class="clear note">Use Control + 0 ... 5 keys to rate images(s)<br/>
-							<span class="mutliOnly"><br/>Select monitors with 1 ... 9 or 0 for all.</span>
-						<div class="keywords">add starring make favourite rate</div>
-					</div>
-					<div class="keywords">metadata iptc xmp exif</div>
-				</li>
+        <!-- UPDATES & SHORTCUTS -->
+        <section class="tab-panel" id="tabUpdates">
+          <div class="card">
+            <h2>Updates</h2>
+            <div class="btn-row">
+              <button type="button" id="btnCheckUpdates" class="btn btn-primary">Check GitHub Releases Now</button>
+              <span id="updateStatusText" class="muted"></span>
+            </div>
+          </div>
 
-				<li class="set" id="tabWallpaper">
-					<h1>Wallpaper</h1>
-					<h2>Change wallpaper</h2>
-					<div id="wallpaperChange">
-						<label for="wallpaperChangeRun"><input type="radio" id="wallpaperChangeRun" name="wallpaperChange" value="run" checked/>After each screensaver run</label>
-						<label for="wallpaperChangeDaily"><input type="radio" id="wallpaperChangeDaily" name="wallpaperChange" value="daily" />Daily</label>
-						<label for="wallpaperChangeNever"><input type="radio" id="wallpaperChangeNever" name="wallpaperChange" value="never" checked/>Never (Do not change wallpaper)</label>
-					</div>
-					<h2>Fit wallpaper</h2>
-					<label for="wallpaperStretchSmall"><input type="checkbox" id="wallpaperStretchSmall"/> Stretch small wallpaper images</label>
-					<div id="wallpaperFitTo" class="inline"><label>Fit images to</label>
-						<label for="wallpaperFitToContain" class="tooltip" data-title="Scale image so it fits entirely on the display (background visible)."><input type="radio" id="wallpaperFitToContain" name="wallpaperFitTo" value="contain" checked /> contain (?)</label>
-						<label for="wallpaperFitToCover" class="tooltip"  data-title="Scale image so that it covers the entiry display (no background visisble).">						<input type="radio" id="wallpaperFitToCover" name="wallpaperFitTo" value="cover"/> cover (?)</label>
-					</div>
-					<h2>Background</h2>
-					<label for="wallpaperBackgroundImage"><input type="checkbox" id="wallpaperBackgroundImage" checked/> Use image as background</label>
-					<label><input type="text" id="wallpaperBackgroundColour" value="#000000" /> Background colour</label>
-					<h2>Customisation</h2>
-					<label for="wallpaperFilenames"><input type="checkbox" id="wallpaperFilenames" checked /> Include filename(s) on wallpaper</label>
-					<div class="set radioGroup">
-						<h2>Wallpaper source</h2>
-						<div id="wallpaperSource" class="radioGroup subOptions">
-							<label for="wallpaperSourceDB"><input type="radio" name="wallpaperSource" value="current" id="wallpaperSourceDB" checked /> From current folders</label>
-							<label for="wallpaperSourceFilter"><input type="radio" name="wallpaperSource" value="filter" id="wallpaperSourceFilter"/> Use filter: </label>
-							<div class="subOption wallpaperSourceFilter">
-								<select id="wallpaperSourceFilterDropdown"/>
-							</div>
-							<div class="clear"></div>
-							<input type="hidden" id="wallpaperSourceFilterValue"/>
-							<input type="hidden" id="wallpaperSourceFilterSQL"/>
-							<!--input type="radio" name="wallpaperSource" id="wallpaperSourceFolder" titel="Not implemented yet" disabled/> <label for="wallpaperSourceFolder" titel="Not implemented yet" >Use separate wallpaper folder</label>
-							<input type="file" id="wallpaperFolder" value="Not implemented yet"  titel="Not implemented yet" disabled/>
-							<input type="radio" name="wallpaperSource" id="wallpaperSourceFilter"  titel="Not implemented yet" disabled/> <label for="wallpaperSourceFolder" titel="Not implemented yet" >Use filter</label>
-							<input type="text" id="wallpaperFilter" value="SELECT * FROM `FileNodes` NATURAL JOIN Metadata WHERE `all` LIKE '%Exposure Time	1/100\' || x'0d' || x'0a' || '%'"  titel="Not implemented yet" disabled/-->
-						</div>
-						<input type="hidden" id="wallpaperLastChange"/>
-					</div>
-					<div class="note"><a class="goToTab" data-highlight=".filterSaving" href="#filters">Create filters here</a></div>
-
-					<div class="set">
-						<div class="clear"></div>
-						<a id="clearWallpaper" class="button" href="#" title="Clear current wallpaper and reset to Windows default">Clear Wallpaper</a>
-						<div class="keywords">remove reset</div>
-					</div>
-					<div class="keywords">desktop wallpaper backgrounds</div>
-					<div class="clear"></div>
-				</li>
-
-				<li class="set" id="tabMonitors">
-					<h1>Monitor settings</h1>
-					<div class="monitors">
-						<div id="M1" class="monitor multimonitor">
-							<h2>Monitor 1</h2>
-							<div class="set">
-								<div class="set">
-									<h3>Information</h3>
-									<label for="showFilenameM1" class="tooltip" data-title="Toggle with F key whilst screensaver is running. Show advanced settings to set which parts of the filepath to show."><input type="checkbox" id="showFilenameM1" checked /> Show filename</label><br/>
-									<label for="showQuickMetadataM1" class="tooltip" data-title="Toggle with N key whilst screensaver is running"><input type="checkbox" id="showQuickMetadataM1" checked /> Show quick metadata</label><br/>
-									<label for="showIndexProgressM1" class="tooltip" data-title="Show info on number of files: in database, selected by filter, metadata queue and files/folders scanned"><input type="checkbox" id="showIndexProgressM1" checked /> Show database / index / filter info</label>
-								</div>
-								<div class="set radioGroup">
-									<h3>Clock</h3>
-									<div id="clockM1">
-										<label for="noClockM1"><input id="noClockM1" type="radio" name="clockM1" value="none" checked/>No clock</label>
-										<label for="currentClockM1"><input id="currentClockM1" type="radio" name="clockM1" value="current"/>Current time</label>
-										<label for="elapsedClockM1"><input id="elapsedClockM1" type="radio" name="clockM1" value="elapsed"/>Screensaver running time</label>
-									</div>
-									<label for="clockFormatM1" data-title="Toggle with F key whilst screensaver is running">Clock format <!--span id="clockPreviewM1">14:23:01</span--></label>
-									<!--input type="text" id="clockFormatM1" class="clockFormat" value="HH:mm:ss" /-->
-									<textarea id="clockFormatM1" class="clockFormat">HH:mm:ss</textarea>
-								</div>
-							</div>
-						</div>
-					</div>
-					<div class="clear"></div>
-					<div class="note">Clock format examples:<br/>Use hh:mm:ss for 12 hour clock<br/>Example of date and escaping text try: To\d\ay i\s D MMM YYYY<br/><a class="external" href="http://momentjs.com/docs/#year-month-and-day-tokens">See momentjs.com for date/time formatting info.</a></div>
-					<div class="set multiOnly">
-						<h2>Multi monitors</h2>
-						<label for="stretchPanoramas" title="Panoramas are only stretched to higher numbered monitors"><input type="checkbox" id="stretchPanoramas" checked /> Stretch panoramas across multiple monitors</label>
-						<div class="set advanced">
-							<label for="stretchPanoramaTolerance">Panorama tolerance</label><input type="number" id="stretchPanoramaTolerance" value="15"/> %
-							<div class="note">Increase tolerance to include stretching of images with smaller width/height ratios.</div>
-							<!--div class="note">Panoramas are shown if image ratio >= total screens ratio * (1 - tolerance)</note-->
-						</div>
-
-						<label>Images on monitors</label>
-						<div id="mmImages">
-							<label for="mmImagesNormal"><input type="radio" id="mmImagesNormal" name="mmImages" value="normal" checked/> Different images on each monitor</label>
-							<label for="mmImagesSame"><input type="radio" id="mmImagesSame" name="mmImages" value="same"/> Same image on each monitor</label>
-							<label for="mmImagesSlide" class="tooltip" data-title="Show image on monitor 1 then on monitor 2, ..."><input type="radio" id="mmImagesSlide" name="mmImages" value="slide"/> Slide images across each monitor in sequence</label>
-						</div>
-					</div>
-					<div class="pathParts">
-						<h3>Show filename parts</h3>
-						<!--div id="pathExample">Example: <span class="showPathRoot">C:\my photos\</span><span class="showPathSubfolders">sub\folder\</span><span class="showPathFilename">img_0001</span><span class="showPathExtension">.jpg</span></div-->
-						<label for="showPathRoot"><input type="checkbox" id="showPathRoot" data-value="root" checked /> Photos folder (C:\my photos\)</label>
-						<label for="showPathSubfolders"><input type="checkbox" id="showPathSubfolders" data-value="subfolders" checked /> Sub folder(s) (sub\folder\)</label>
-						<label for="showPathFilename"><input type="checkbox" id="showPathFilename" data-value="filename" checked /> Filename (img_0001)</label>
-						<label for="showPathExtension"><input type="checkbox" id="showPathExtension" data-value="extension" checked /> Extension (.jpg)</label>
-						<div class="keywords">paths filenames</div>
-					</div>
-				</li>
-
-				<li class="set" id="tabInput">
-					<h1>Keyboard and mouse</h1>
-					<h2>Keyboard settings</h2>
-					<label for="onlyEscapeExits" class="tooltip" data-title="Only escape key closes screensaver (separate from mouse movement)."><input type="checkbox" id="onlyEscapeExits"/> Only escape key exits screensaver</label><br/>
-					<label for="closeAfterImageLocate" class="tooltip" data-title="Close screensaver after locating images (E key / Ctrl + E keys)."><input type="checkbox" id="closeAfterImageLocate"/> Close screensaver after image locate (E key / Ctrl + E keys)</label><br/>
-					<label for="externalEditor" class="tooltip" data-title="Custom editor to use to open current image(s) (Ctrl + E).">Custom editor (?)</label><br/>
-					<div class="browseFile"><input type="text" id="externalEditor" data-filter="Executable files (*.exe)|*.exe" value="" /><a id="externalEditorBrowse" class="button" href="#">Browse</a></div>
-
-					<label for="deleteKey" class="tooltip" data-title="Place selected monitors photos into recycling bin on Delete key"><input type="checkbox" id="deleteKey" checked/> Enable delete key</label><br/>
-					<label for="deleteKeyConfirmation" class="tooltip" data-title="Ask for confirmation on delete"><input type="checkbox" id="deleteKeyConfirmation"  checked/> Show confirm delete dialog</label>
-
-					<h2>Mouse settings</h2>
-					<label for="mouseSensitivity">Exit on mouse movement</label>
-					<div class="inline">
-						<div id="mouseSensitivity">
-							<input id="msHigh" type="radio" name="mouseSensitivity" value="high"/><label for="msHigh">Sensitive</label>
-							<input id="msMedium" type="radio" name="mouseSensitivity" value="medium" checked/><label for="msMedium">Normal</label>
-							<input id="msLow" type="radio" name="mouseSensitivity" value="low"/><label for="msLow">Insensitive</label>
-							<input id="msNone" type="radio" name="mouseSensitivity" value="none"/><label for="msNone">Ignore</label>
-						</div>
-					</div>
-					<div class="clear"></div>
-					<div class="line" id="ignoreMouseLine"><input type="checkbox" id="ignoreMouseClick" /> <label for="ignoreMouseClick" class="tooltip" data-title="Clicking mouse button won't exit.">Ignore mouse clicks (<a class="goToTab" data-highlight="label[for=showControls]" href="#media">allow video control</a>)</label></div>
-					<div class="line"><input type="checkbox" id="browseMouse" /> <label for="browseMouse" class="tooltip" data-title="Left button: next; Right button: previous.">Use mouse to browse (?)</label></div>
-				</li>
-
-				<li class="set" id="tabUpdates">
-					<h1>Updates</h1>
-					<!--div class="note">None of the updates are automatically installed.</div-->
-					<div class="set radioGroup">
-						<div id="checkUpdates">
-							<!--label for="checkUpdatesYes"><input id="checkUpdatesYes" type="radio" name="checkUpdates" value="yes"/> Check for updates and start installer automatically</label-->
-							<label for="checkUpdatesDownload"><input id="checkUpdatesDownload" type="radio" name="checkUpdates" value="download" checked/>Check for updates and download automatically, confirm before installation</label>
-							<label for="checkUpdatesNotify"><input id="checkUpdatesNotify" type="radio" name="checkUpdates" value="notify"/>Check for updates, but let me choose whether to download them</label>
-							<label for="checkUpdatesNo"><input id="checkUpdatesNo" type="radio" name="checkUpdates" value="no"/>Don't check for updates</label>
-						</div>
-					</div>
-					<label for="disableGoAn" class="tooltip" data-title="Disable tracking of update page"><input type="checkbox" id="disableGoAn"/>Don't track downloads with Google Analytics</label>
-					<label for="betaVersion"><input type="checkbox" id="betaVersion"/>Include revision updates, beta and release candidate versions</label>
-					<label for="ignoreUpdate"><input type="checkbox" id="ignoreUpdate"/>Ignore latest update (version: <input type="text" id="ignoreVersion"/>)</label>
-					<div class="clear"></div>
-					<div class="keywords">previous old</div>
-				</li>
-
-				<li class="set" id="tabShortcuts">
-					<h1>Shortcut keys</h1>
-					<table id="shortcuts">
-						<thead>
-							<tr><th>Group</th><th>Key</th><th>[Alternative]</th><th>Function</th></tr>
-						</thead>
-						<tbody>
-<tr><td class='header' colspan='4'>General</td></tr>
-	<tr><td></td><td>Escape</td><td></td><td>Exit screensaver</td></tr>
-	<tr><td></td><td>S</td><td></td><td>Show settings screen</td></tr>
-	<tr><td></td><td>A</td><td></td><td>Open <a class="external" target="_top" href="http://www.abscreensavers.com">www.abscreensavers.com</a> in browser</td></tr>
-	<tr><td></td><td>B</td><td></td><td>Open <a class="external" target="_top" href="http://www.abscreensavers.com/random-photo-screensaver/version-information/">view version info</a> in browser</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr><td class='header' colspan='4'>Slideshow</td></tr>
-	<tr><td></td><td>&uarr;</td><td>Numpad 8</td><td>Next sequential image</td></tr>
-	<tr><td></td><td>&darr;</td><td>Numpad 2</td><td>Previous sequential image</td></tr>
-	<tr><td></td><td>&rarr;</td><td>Numpad 6</td><td>Next random image</td></tr>
-	<tr><td></td><td>&larr;</td><td>Numpad 4</td><td>Previous random image</td></tr>
-	<tr><td></td><td>Shift + &uarr;/&darr;/&larr;/&rarr;</td><td></td><td>Jump 5 files</td></tr>
-	<tr><td></td><td>Control + &uarr;/&darr;/&larr;/&rarr;</td><td></td><td>Jump 25 files</td></tr>
-	<tr><td></td><td>Alt + &uarr;/&darr;/&larr;/&rarr;</td><td></td><td>Jump 100 files</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>P</td><td></td><td>Pause/resume slideshow</td></tr>
-	<tr><td></td><td>R</td><td>NumPad 1</td><td>Switch between random and sequential order</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr><td class='header' colspan='4'>Actions</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>C</td><td></td><td>Copy path<span class="multiOnly">(s)</span> of current media to clipboard</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>Ctrl+C</td><td></td><td>Copy available metadata information of current media to clipboard</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>E</td><td></td><td>Open windows explorer window<span class="multiOnly">(s)</span> with current media selected</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>Cltr+E</td><td></td><td>Open current media in external editor (if specified)</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>H</td><td></td><td>Set/clear hidden file attribute to media</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>F2</td><td></td><td>Rename current media file<span class="multiOnly">(s)</span></td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>Delete</td><td></td><td>Place media in recycling bin</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>W</td><td></td><td>Set current image<span class="multiOnly">(s)</span> as wallpaper</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>Control + 0...5</td><td></td><td>Set rating for current image<span class="multiOnly">(s)</span></td></tr>
-<tr><td class='header' colspan='4'>Rotate image</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>[</td><td></td><td>Rotate image 270∞ clock wise</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>]</td><td></td><td>Rotate image 90∞ clock wise</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>+</td><td></td><td>Rotate image 180∞</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr><td class='header' colspan='4'>Display</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>F</td><td>NumPad 7</td><td>Switch filename<span class="multiOnly">(s)</span> on/off</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>I</td><td></td><td>Show selected monitor<span class="multiOnly">(s)</span></td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>N/M</td><td></td><td>Switch quick metadata on/off</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>T</td><td>NumPad 5</td><td>Switch between current time, screensaver running time and no clock</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr><td class='header' colspan='4'>Updates</td></tr>
-	<tr><td></td><td>U</td><td></td><td>Check for updates/install update</td></tr>
-	<tr><td></td><td>Cltr+U</td><td></td><td>Ignore current update</td></tr>
-	<tr><td></td><td>X</td><td></td><td>Hide update info</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr class='multiMonitor multiOnly'><td class='header' colspan='4'>Multi monitor</td></tr>
-	<tr class='multiMonitor multiOnly'><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>0</td><td></td><td>Apply settings to all monitors</td></tr>
-	<tr class='multiMonitor multiOnly'><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>1...9</td><td></td><td>Select monitor 1 - 9</td></tr>
-	<tr><td></td><td></td><td></td><td></td></tr>
-<tr><td class='header' colspan='4'>Debug</td></tr>
-	<tr class='multiMonitor '><td><img class="multiOnly" src="images/multi-monitor.png" title="Select monitor with 0 (all) or 1Ö9"/></td><td>(Control +) F12</td><td></td><td>Save debug information for monitor<span class="multiOnly">(s)</span> to file. Hold down control to select saved file in Windows Explorer.</td></tr>
-
-						</tbody>
-					</table>
-					<div class="keywords">keyboard shortcut keys</div>
-					<div class="clear"></div>
-				</li>
-
-				<li class="set external" id="tabCredits">
-					<h1>Credits</h1>
-					<p>Random Photo Screensaver has been developed by <a href="http://www.abscreensavers.com/contact">Marijn Kampf, www.abscreensavers.com</a></p>
-
-					<p>The following libraries and programs have been used in the making of or ship with RPS4:</p>
-
-					<ul class="task-list">
-					<li>
-					<a target="_top" href="http://www.visualstudio.com/downloads/download-visual-studio-vs">Microsoft Visual Studio 2013 C# Express Edition</a>
-
-					<ul class="task-list">
-					<li><a target="_top" href="http://www.sno.phy.queensu.ca/%7Ephil/exiftool/">ExifTool by Phil Harvey</a></li>
-					<li><a target="_top" href="http://ufraw.sourceforge.net/">UFRaw</a></li>
-					<li><a target="_top" href="http://www.sqlite.org/">SQLite</a></li>
-					<li>
-					<a target="_top" href="https://www.virtualbox.org/">Virtual Machine used for testing</a>
-
-					<ul class="task-list">
-					<li><a target="_top" href="https://www.modern.ie/en-us/virtualization-tools#downloads">Windows XP/Vista</a></li>
-					<li><a target="_top" href="http://www.microsoft.com/en-us/evalcenter/evaluate-windows-7-enterprise">Windows 7</a></li>
-					<li><a target="_top" href="http://www.microsoft.com/en-us/evalcenter/evaluate-windows-8-1-enterprise">Windows 8</a></li>
-					<li><a target="_top" href="http://www.microsoft.com/en-us/evalcenter/evaluate-windows-8-enterprise">Windows 8.1</a></li>
-					</ul>
-					</li>
-					</ul>
-					</li>
-					<li>JavaScript
-
-					<ul class="task-list">
-					<li><a target="_top" href="http://jquery.com/">jQuery</a></li>
-					<li><a target="_top" href="http://jqueryui.com/">jQuery UI</a></li>
-					<li><a target="_top" href="https://github.com/mar10/fancytree">Fancytree</a></li>
-					<li><a target="_top" href="http://johannburkard.de/blog/programming/javascript/highlight-javascript-text-higlighting-jquery-plugin.html">Highlight text</a></li>
-					<li><a target="_top" href="http://bgrins.github.io/spectrum/">Colour picker</a></li>
-					<li><a target="_top" href="http://momentjs.com/">Moment.js</a></li>
-
-					</ul>
-					</li>
-					<li>CSS
-					<ul class="task-list">
-					    <li><a target="_top" href="http://nicolasgallagher.com/pure-css-speech-bubbles">Pure CSS speech bubbles</a></li>
-					</ul>
-					</li>
-					<li>Miscellaneous
-					<ul class="task-list">
-					    <li><a target="_top" href="https://en.sklep.unizeto.pl/test_certificates">Free Open Source Code Signing Certificate</a></li>
-					    <li><a target="_top" href="http://iconverticons.com/online/">Windows icons converted with iconverticons</a></li>
-					</ul>
-					</li>
-					<li>
-					<a target="_top" href="http://nsis.sourceforge.net/Main_Page">NSIS installer</a>
-
-					<ul class="task-list">
-					<li><a target="_top" href="http://muldersoft.com/docs/stdutils_readme.html#e5717960">StdUtils NSIS</a></li>
-					</ul>
-					</li>
-					</ul>
-
-					<h2>
-					<a target="_top" id="user-content-license" class="anchor" href="#license" aria-hidden="true"><span class="octicon octicon-link"></span></a>License</h2>
-
-					<p>Copyright (C) 2005-2015 Marijn Kampf </p>
-
-					<p>Random Photo Screensaver is free software (<a target="_top" href="http://www.gnu.org/philosophy/free-sw.html">http://www.gnu.org/philosophy/free-sw.html</a>); you can redistribute it and/or modify it under the terms of the GNU General Public License (<a target="_top" href="http://www.gnu.org/licenses/gpl.html">http://www.gnu.org/licenses/gpl.html</a>) as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version.</p>
-
-					<p>You may use this software on a trial basis free of charge for up to thirty (30) days in order to ascertain its usefulness for your purposes. Beyond that time, you are required to either remit payment (<a target="_top" href="http://www.abscreensavers.com/rps/donation">http://www.abscreensavers.com/rps/donation</a>) for its use, or remove it from your computer. </p>
-
-					<p>Alternatively, Random Photo Screensaver is also available with a commercial license, which allows it to be used in closed-source projects. Contact me (<a target="_top" href="http://www.abscreensavers.com/contact">http://www.abscreensavers.com/contact</a>) for more information.</p>
-
-					<p>Random Photo Screensaver is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.</p>
-
-<p>See <a target="_top" href="http://www.abscreensavers.com">http://www.abscreensavers.com</a> for more information.</p>
-				</li>
-			</ul>
-
-
-
-		<div class="clear"></div>
-		<hr/>
-
-		<div class="readOnlySave">
-			READ ONLY
-		</div>
-		<div class="save">
-			<h3 class="tooltip" data-title="Setting are either applied instantly or when you close the config window and saved automatically when you exit the screensaver. This button is here by user request only."><div class="button" id="save">Save!!</div></h3>
-		</div>
-		<input id="sequentialStartImageId" type="hidden"/>
-		<input id="randomStartImages" type="hidden"/>
-	</form>
-	<h3><a class="external" target="_top" href="http://www.abscreensavers.com/rps?source=RPS4">Visit abScreensavers.com/rps for help and information</a></h3>
-	</div>
-	<div id="debug"></div>
+          <div class="card">
+            <h2>Keyboard Shortcuts</h2>
+            <table class="shortcuts-table">
+              <thead><tr><th>Key</th><th>Action</th></tr></thead>
+              <tbody>
+                <tr><td><kbd>Esc</kbd></td><td>Exit screensaver (or close Settings)</td></tr>
+                <tr><td><kbd>S</kbd></td><td>Open / hide Settings</td></tr>
+                <tr><td><kbd>‚Üê</kbd> / <kbd>‚Üí</kbd></td><td>Previous / Next media (+Shift: √ó5, +Ctrl: √ó25, +Alt: √ó100)</td></tr>
+                <tr><td><kbd>P</kbd></td><td>Pause / Resume slideshow</td></tr>
+                <tr><td><kbd>F</kbd></td><td>Toggle filename overlay</td></tr>
+                <tr><td><kbd>M</kbd></td><td>Toggle EXIF metadata overlay</td></tr>
+                <tr><td><kbd>T</kbd></td><td>Cycle clock overlay</td></tr>
+                <tr><td><kbd>R</kbd></td><td>Toggle Random / Sequential order</td></tr>
+                <tr><td><kbd>E</kbd> / <kbd>Ctrl+E</kbd></td><td>Show in Explorer / Open in External Editor</td></tr>
+                <tr><td><kbd>C</kbd> / <kbd>Ctrl+C</kbd></td><td>Copy file path / Copy full metadata</td></tr>
+                <tr><td><kbd>W</kbd></td><td>Set current photo as desktop wallpaper</td></tr>
+                <tr><td><kbd>[</kbd> / <kbd>]</kbd> / <kbd>+</kbd></td><td>Rotate 270¬∞ / 90¬∞ / 180¬∞</td></tr>
+                <tr><td><kbd>Ctrl+0..5</kbd></td><td>Set EXIF star rating</td></tr>
+                <tr><td><kbd>Del</kbd></td><td>Move current file to Recycle Bin</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="js/config.js"></script>
 </body>
 </html>

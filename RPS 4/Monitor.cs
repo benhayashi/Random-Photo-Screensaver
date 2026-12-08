@@ -1,991 +1,828 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
-using System.Security.Permissions;
-using System.Linq;
-using System.Diagnostics;
-using System.IO;
-using System.Collections;
-using Newtonsoft.Json;
-using System.Security.Principal;
-using Microsoft.VisualBasic;
+using RPS.Media;
+using RPS.UI;
 
-namespace RPS {
-    [PermissionSet(SecurityAction.Demand, Name = "FullTrust")]
-    [System.Runtime.InteropServices.ComVisibleAttribute(true)]
-    public partial class Monitor : Form {
-        static Random rnd = new Random();
-        private int id;
-        private Screensaver screensaver;
+namespace RPS
+{
+    public partial class Monitor : Form
+    {
+        private static readonly Random rnd = new Random();
+        private readonly int id;
+        private readonly Screensaver screensaver;
+        private readonly bool _isPreview;
+
+        private MpvMediaView _mpvView;
+        private MonitorOverlayForm _overlay;
+        private PictureBox _previewBox;
+        private string _deviceName = string.Empty;
+        private long _showRequestId = 0;
 
         public string info = "";
-        private string priorityInfo = "";
-
-        // Random photo history
-        public List<long> history;
+        public List<long> history = new List<long>();
         public int historyPointer = -1;
-        //public int historyOffset = 0;
-
-        // Random image id of which offset is calculated
         public long seedImageId;
-
         public int offset = 0;
-
         public bool paused = false;
-
         public bool panoramaPart = false;
-
         public DataRow currentImage;
         private int resetFilterCount = 0;
-        //string metadata;
         public MetadataTemplate quickMetadata;
-        Hashtable imageSettings = new Hashtable();
+        private int _currentRotationDeg = 0;
 
-        #region Win32 API functions
-
-        [DllImport("user32.dll")]
-        public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-
-        [DllImport("user32.dll")]
-        public static extern int SetWindowLong(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+        #region Win32 Preview Interop
+        private const int GWL_STYLE = -16;
+        private const int WS_CHILD = 0x40000000;
 
         [DllImport("user32.dll")]
-        static extern bool GetClientRect(IntPtr hWnd, out Rectangle lpRect);
+        private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
 
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+        private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+        private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+        private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hWnd, out Rectangle lpRect);
+
+        private static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex)
+            => IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : new IntPtr(GetWindowLong32(hWnd, nIndex));
+
+        private static IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong)
+            => IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, dwNewLong) : new IntPtr(SetWindowLong32(hWnd, nIndex, dwNewLong.ToInt32()));
         #endregion
 
-        public bool RunningFromRPS() {
-            return true;
-        }
-
-        public Monitor(int id, Screensaver screensaver) {
-            InitializeComponent();
-//            MessageBox.Show("Monitor: " + id);
-            this.browser.Url = new Uri(Constants.getDataFolder(Constants.MonitorHtmlFile), System.UriKind.Absolute);
-            this.screensaver = screensaver;
+        public Monitor(int id, Screensaver screensaver, bool isPreview = false)
+        {
             this.id = id;
-            this.Text = "Monitor " + Convert.ToString(this.id+1) + " " + AppSettings.Name;
-            this.history = new List<long>();
-            this.browser.DocumentCompleted += new System.Windows.Forms.WebBrowserDocumentCompletedEventHandler(this.DocumentCompleted);
+            this.screensaver = screensaver;
+            this._isPreview = isPreview;
+            InitializeComponent();
+
+            Text = $"Monitor {id + 1} {AppSettings.Name}";
+
+            if (_isPreview)
+            {
+                _previewBox = new PictureBox
+                {
+                    Dock = DockStyle.Fill,
+                    BackColor = Color.Black,
+                    SizeMode = PictureBoxSizeMode.Zoom
+                };
+                Controls.Add(_previewBox);
+            }
+            else
+            {
+                _mpvView = new MpvMediaView();
+                _mpvView.FileLoaded += OnMpvFileLoaded;
+                _mpvView.DurationDiscovered += OnMpvDurationDiscovered;
+                _mpvView.LoadTimedOut += OnMpvLoadFailedOrTimedOut;
+                _mpvView.EndFile += OnMpvEndFile;
+                Controls.Add(_mpvView);
+            }
         }
 
-        public Monitor(Rectangle Bounds, int id, Screensaver screensaver): this(id, screensaver) {
-            this.Bounds = Bounds;
+        public Monitor(Rectangle bounds, int id, Screensaver screensaver)
+            : this(id, screensaver, isPreview: false)
+        {
+            Bounds = bounds;
+            var screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds);
+            _deviceName = screen?.DeviceName ?? string.Empty;
         }
 
-        public Monitor(IntPtr previewHwnd, int id, Screensaver screensaver): this(id, screensaver) {
-            SetParent(this.Handle, previewHwnd);
-            SetWindowLong(this.Handle, -16, new IntPtr(GetWindowLong(this.Handle, 0) | 0x40000000));
-
-            // Place our window inside the parent
-            Rectangle ParentRect;
-            GetClientRect(previewHwnd, out ParentRect);
-            Size = ParentRect.Size;
+        public Monitor(IntPtr previewHwnd, int id, Screensaver screensaver)
+            : this(id, screensaver, isPreview: true)
+        {
+            SetParent(Handle, previewHwnd);
+            long style = GetWindowLongPtr(Handle, GWL_STYLE).ToInt64();
+            SetWindowLongPtr(Handle, GWL_STYLE, new IntPtr(style | WS_CHILD));
+            GetClientRect(previewHwnd, out Rectangle parentRect);
+            Size = parentRect.Size;
         }
 
-        public void defaultShowHide() {
-            this.InvokeScript("setBackgroundColour", new string[] { Convert.ToString(this.screensaver.config.getPersistant("backgroundColour")) });
-            this.InvokeScript("toggle", new string[] { "#quickMetadata", Convert.ToString(this.screensaver.config.getPersistantBool("showQuickMetadataM" + (this.id + 1))) });
-            this.InvokeScript("toggle", new string[] { "#filename", Convert.ToString(this.screensaver.config.getPersistantBool("showFilenameM" + (this.id + 1))) });
-            this.InvokeScript("toggle", new string[] { "#filename .root", Convert.ToString(this.screensaver.config.getPersistantBool("showPathRoot")) });
-            this.InvokeScript("toggle", new string[] { "#filename .subfolders", Convert.ToString(this.screensaver.config.getPersistantBool("showPathSubfolders")) });
-            this.InvokeScript("toggle", new string[] { "#filename .filename", Convert.ToString(this.screensaver.config.getPersistantBool("showPathFilename")) });
-            this.InvokeScript("toggle", new string[] { "#filename .extension", Convert.ToString(this.screensaver.config.getPersistantBool("showPathExtension")) });
-            this.InvokeScript("toggle", new string[] { "#indexprogress", Convert.ToString(this.screensaver.config.getPersistantBool("showIndexProgressM" + (this.id + 1))) });
+        private void Monitor_Load(object sender, EventArgs e)
+        {
+            if (!_isPreview)
+            {
+                InitializeMpvAndOverlay();
+                SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            }
 
-            string clockType = this.screensaver.config.getPersistantString("clockM" + (this.id + 1));
-            if (clockType == null) clockType = "none";
-            this.InvokeScript("toggle", new string[] { "#clock", Convert.ToString(!clockType.Equals("none")) });
-            this.InvokeScript("setClockType", new string[] { clockType });
-            this.InvokeScript("setClockFormat", new string[] { this.screensaver.config.getPersistantString("clockFormatM" + (this.id + 1)) });
-        }
-
-        private void DocumentCompleted(object sender, System.Windows.Forms.WebBrowserDocumentCompletedEventArgs e) {
-            // Correct document loaded (not about:blank)
-            //MessageBox.Show("Monitor Document Completed: " + Constants.getDataFolder(Constants.ConfigHtmlFile));
-
-            if (this.browser.Url.Segments.Last().Equals(Constants.MonitorHtmlFile)) {
-
-                string classes = "monitor" + (this.id + 1);
-                if (this.screensaver.monitors.Length > 1) classes += " multimonitor";
-                if (this.screensaver.readOnly) classes += " readonly";
-                Config.setBrowserBodyClasses(this.browser, this.screensaver.action, classes);
-                
-                this.browser.Document.GetElementById("identify").InnerText = Convert.ToString(this.id+1);
-                this.browser.Show();
-                // Focus browser to ensure key strokes are previewed
-//                this.browser.PreviewKeyDown += this.screensaver.PreviewKeyDown;
-                this.browser.Focus();
-                
-                // Remove form's PreviewKeyDown to avoid duplicated keys
-                this.PreviewKeyDown -= this.screensaver.PreviewKeyDown;
-
-                // Set defaults for monitor.html
-                if (this.screensaver.config.persistantLoaded()) {
-                    this.defaultShowHide();
+            if (screensaver.action != Screensaver.Actions.Preview || id == 0)
+            {
+                defaultShowHide();
+                if (id == 0 || !screensaver.appConfig.GetBool("syncScreens", true))
+                {
+                    nextImage(1, false);
+                    setTimerInterval();
+                    showImage(false);
+                    startTimer();
                 }
-                
-                this.showImage(true);
             }
         }
 
-        private void Monitor_Load(object sender, EventArgs e) {
-            this.browser.AllowWebBrowserDrop = false;
-            this.browser.ObjectForScripting = this;
+        private void InitializeMpvAndOverlay()
+        {
+            var colorInfo = DisplayColorInspector.GetMonitorColorInfo(_deviceName);
+            var hdrMode = DisplayColorInspector.ParseHdrMode(screensaver.appConfig.GetString("hdrMode", "auto"));
+            double overrideNits = screensaver.appConfig.GetDouble("sdrWhiteNits", 0);
+            var (outputHdr, sdrNits) = DisplayColorInspector.ResolveEffectiveHdrOutput(hdrMode, colorInfo, overrideNits);
 
-            this.timer.Interval = 1;
-            this.startTimer();
-        }
+            string toneMapping = screensaver.appConfig.GetString("hdrToneMapping", "bt.2446a");
+            bool hwDecode = screensaver.appConfig.GetBool("hwDecode", true);
 
-        public void startTimer() {
-            if (this.id == 0 || !this.screensaver.config.syncMonitors()) this.timer.Start();
-            this.paused = false;
-        }
-
-        public string showInfoOnMonitor(string info) {
-            return this.showInfoOnMonitor(info, false, true);
-        }
-
-        public string showInfoOnMonitor(string info, bool highPriority) {
-            return this.showInfoOnMonitor(info, highPriority, true);
-        }
-
-        public string showInfoOnMonitor(string info, bool highPriority, bool fade) {
-            string previousInfo;
-            if (highPriority) {
-                previousInfo = this.priorityInfo;
-                this.priorityInfo = info;
-                try {
-                    this.browser.Document.InvokeScript("showPriorityInfo", new String[] { info, Convert.ToString(fade) });
-                } catch (Exception e) {
-                    Debug.WriteLine("showInfoOnMonitor " + e.Message);
-                    // TODO: log to debug file?
-                    Debug.WriteLine(info);
-                }
-            } else {
-                previousInfo = this.info;
-                this.info = info;
-                this.browser.Document.InvokeScript("showInfo", new String[] { info, Convert.ToString(fade) });
+            if (!_mpvView.InitializeEngine(outputHdr, sdrNits, toneMapping, hwDecode))
+            {
+                // Fallback overlay notice if libmpv-2.dll is missing
+                Debug.WriteLine("libmpv-2.dll could not be initialized.");
             }
-            return previousInfo;
-        }
 
-        public void downloadProgressIndicator(int i) {
-            this.browser.Document.InvokeScript("downloadProgressIndicator", new String[] { Convert.ToString(i) });
-        }
+            double uiScale = GetEffectiveOverlayScale();
+            _overlay = new MonitorOverlayForm(Bounds, uiScale);
+            _overlay.Show(this);
 
-        public void hideUpdateInfo() {
-            this.browser.Document.InvokeScript("hideUpdateInfo", new String[] { });
-        }
-
-        public void showUpdateInfo(string info) {
-            this.browser.Document.InvokeScript("showUpdateInfo", new String[] { info });
-        }
-
-        public long imageId() {
-            if (this.currentImage != null) {
-                return Convert.ToInt32(this.currentImage["id"]);
+            if (!_mpvView.IsMpvReady)
+            {
+                _overlay.ShowToast("libmpv-2.dll not found in app directory. Please reinstall or copy libmpv-2.dll.", autoFade: false);
             }
-            return -1;
         }
 
-        public string imagePath() {
-            if (this.currentImage != null) {
-                return Convert.ToString(this.currentImage["path"]);
+        private double GetEffectiveOverlayScale()
+        {
+            int manual = screensaver.appConfig.GetInt("uiScalePercent", 0);
+            return manual > 0 ? manual / 100.0 : 1.0;
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed || _mpvView == null || !_mpvView.IsMpvReady) return;
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    var colorInfo = DisplayColorInspector.GetMonitorColorInfo(_deviceName);
+                    var hdrMode = DisplayColorInspector.ParseHdrMode(screensaver.appConfig.GetString("hdrMode", "auto"));
+                    double overrideNits = screensaver.appConfig.GetDouble("sdrWhiteNits", 0);
+                    var (outputHdr, sdrNits) = DisplayColorInspector.ResolveEffectiveHdrOutput(hdrMode, colorInfo, overrideNits);
+                    _mpvView.ApplyColorProfile(outputHdr, sdrNits, screensaver.appConfig.GetString("hdrToneMapping", "bt.2446a"));
+                });
             }
-            return null;
+            catch { }
         }
-/*
-        public void showMetadataOnMonitor(string metadata) {
-            this.quickMetadata = new MetadataTemplate(metadata, Convert.ToString(this.screensaver.config.getPersistant("quickMetadata")));
-            string md = this.quickMetadata.fillTemplate();
-            if (md != null || md != "") {
-                if (this.browser.InvokeRequired) {
-                    this.browser.Document.InvokeScript("showMetadata", new String[] { Convert.ToString(md) });
-                } else {
-                    this.browser.Document.InvokeScript("showMetadata", new String[] { Convert.ToString(md) });
-                }
-                
+
+        public void defaultShowHide()
+        {
+            if (_overlay == null) return;
+            screensaver.appConfig.EnsureMonitorDefaults(id);
+
+            _overlay.SetUiScale(GetEffectiveOverlayScale());
+            _overlay.SetClock(
+                screensaver.appConfig.GetString("clock" + (id + 1), "none"),
+                screensaver.appConfig.GetString("clockFormat" + (id + 1), "HH:mm"));
+
+            UpdateOverlayTextState();
+        }
+
+        private void UpdateOverlayTextState()
+        {
+            if (_overlay == null) return;
+            string path = imagePath() ?? string.Empty;
+            bool showFilename = screensaver.appConfig.GetBool("showFilenameM" + (id + 1));
+            bool showMeta = screensaver.appConfig.GetBool("showQuickMetadataM" + (id + 1));
+
+            _overlay.SetFilename(path, showFilename);
+            string metaText = quickMetadata != null
+                ? quickMetadata.fillTemplate(screensaver.appConfig.GetString("quickMetadata"))
+                : string.Empty;
+            _overlay.SetMetadata(metaText, showMeta);
+        }
+
+        public void UpdateIndexProgressOverlay(string infoText)
+        {
+            if (_overlay == null || IsDisposed) return;
+            bool show = screensaver.appConfig.GetBool("showIndexProgressM" + (id + 1));
+            try
+            {
+                BeginInvoke(() => _overlay?.SetIndexProgress(infoText, show));
             }
-        }*/
-
-        public Object InvokeScript(string script, string[] parameters) {
-            return this.browser.Document.InvokeScript(script, parameters);
+            catch { }
         }
 
-        public bool backupImageCheck(bool backItUp) {
-            bool backedUp = true; // default to true to enable save without backup option
-            if (backItUp) {
-                if (!File.Exists(Convert.ToString(this.currentImage["path"]) + ".bak")) {
-                    try {
-                        // Copy if file doesn't exists
-                        File.Copy(Convert.ToString(this.currentImage["path"]), Convert.ToString(this.currentImage["path"]) + ".bak");
-                    } catch (Exception e) {
-                        this.showInfoOnMonitor(e.Message, true);
-                        backedUp = false;
+        public string showInfoOnMonitor(string message, bool highPriority = false, bool fade = true)
+        {
+            if (_overlay != null && !IsDisposed && !string.IsNullOrEmpty(message))
+            {
+                try { BeginInvoke(() => _overlay?.ShowToast(message.Replace("<br/>", "\n"), fade)); } catch { }
+            }
+            return message;
+        }
+
+        public void ToggleFilenameOverlay()
+        {
+            string key = "showFilenameM" + (id + 1);
+            bool next = !screensaver.appConfig.GetBool(key);
+            screensaver.appConfig.Set(key, next ? "true" : "false");
+            UpdateOverlayTextState();
+        }
+
+        public void ToggleMetadataOverlay()
+        {
+            string key = "showQuickMetadataM" + (id + 1);
+            bool next = !screensaver.appConfig.GetBool(key);
+            screensaver.appConfig.Set(key, next ? "true" : "false");
+            UpdateOverlayTextState();
+        }
+
+        public void CycleClockOverlay()
+        {
+            string key = "clockM" + (id + 1);
+            string cur = screensaver.appConfig.GetString(key, "none");
+            string next = cur switch
+            {
+                "none" => "current",
+                "current" => "elapsed",
+                _ => "none"
+            };
+            screensaver.appConfig.Set(key, next);
+            _overlay?.SetClock(next, screensaver.appConfig.GetString("clockFormatM" + (id + 1), "HH:mm"));
+        }
+
+        public void IdentifyMonitor()
+        {
+            _overlay?.ShowToast($"Monitor {id + 1}", autoFade: true);
+        }
+
+        public string imagePath()
+        {
+            return currentImage == null ? null : Convert.ToString(currentImage["path"]);
+        }
+
+        public void startTimer()
+        {
+            if (!paused) timer.Enabled = true;
+        }
+
+        public void showImage(bool animated)
+        {
+            if (currentImage == null) return;
+            string sourcePath = imagePath();
+            if (string.IsNullOrWhiteSpace(sourcePath)) return;
+
+            if (_isPreview)
+            {
+                ShowPreviewImage(sourcePath);
+                return;
+            }
+
+            if (_mpvView == null || !_mpvView.IsMpvReady) return;
+
+            long reqId = ++_showRequestId;
+            bool isVideo = screensaver.appConfig.IsVideoFile(sourcePath);
+            bool fadeToBlack = animated && screensaver.appConfig.GetString("transitionMode", "fade_to_black") != "none";
+            int fadeMs = Math.Clamp(screensaver.appConfig.GetInt("transitionDurationMs", 600), 100, 3000) / 2;
+
+            Action loadAction = () => BeginAsyncMediaLoad(reqId, sourcePath, isVideo);
+
+            if (fadeToBlack && _overlay != null)
+            {
+                _overlay.FadeOutToBlack(fadeMs, loadAction);
+            }
+            else
+            {
+                loadAction();
+            }
+        }
+
+        private void BeginAsyncMediaLoad(long reqId, string sourcePath, bool isVideo)
+        {
+            Task.Run(() =>
+            {
+                string displayPath = sourcePath;
+                if (!isVideo && ImageTranscodeCache.NeedsTranscode(sourcePath, screensaver.appConfig))
+                {
+                    try
+                    {
+                        int maxDim = Math.Max(Bounds.Width, Bounds.Height);
+                        displayPath = ImageTranscodeCache.ResolveDisplayPath(sourcePath, screensaver.appConfig, maxDim);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("Transcode failed: " + ex.Message);
                     }
                 }
-            }
-            return backedUp;
+                return displayPath;
+            }).ContinueWith(t =>
+            {
+                if (IsDisposed || reqId != _showRequestId) return;
+
+                string displayPath = t.IsFaulted ? sourcePath : t.Result;
+                bool cover = screensaver.appConfig.GetString("fitTo", "contain") == "cover";
+                bool stretch = isVideo
+                    ? screensaver.appConfig.GetBool("stretchSmallVideos")
+                    : screensaver.appConfig.GetBool("stretchSmallImages");
+                bool mute = screensaver.appConfig.GetBool("videosMute", true);
+                bool loop = screensaver.appConfig.GetBool("videosLoop", true);
+
+                double startSec = 0;
+                if (isVideo && screensaver.appConfig.GetString("videosPlay", "clip") == "clip")
+                {
+                    double dur = quickMetadata != null && currentImage.Table.Columns.Contains("duration_sec") && currentImage["duration_sec"] != DBNull.Value
+                        ? Convert.ToDouble(currentImage["duration_sec"])
+                        : 0;
+                    double intervalSec = timer.Interval / 1000.0;
+                    if (dur > intervalSec + 2.0)
+                    {
+                        startSec = rnd.NextDouble() * (dur - intervalSec);
+                    }
+                }
+
+                // If Magick.NET transcoded it, AutoOrient already baked rotation in
+                int rot = (!string.Equals(displayPath, sourcePath, StringComparison.OrdinalIgnoreCase)) ? 0 : _currentRotationDeg;
+                UpdateOverlayTextState();
+                _mpvView.LoadMedia(displayPath, isVideo, startSec, mute, loop, cover, stretch, rot);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        public void rotateImage(int deg) {
-            //deg = ;
-            //Console.WriteLine("exifRotate: " + this.imageSettings["exifRotate"]);
-            this.imageSettings["exifRotate"] = (deg + Convert.ToInt32(this.imageSettings["exifRotate"])) % 360;
-            this.resizeRatio(Convert.ToInt32(this.imageSettings["exifRotate"]));
-            this.browser.Document.InvokeScript("setImageRotation", new Object[] { Convert.ToString(this.imageSettings["exifRotate"]), this.imageSettings["resizeRatio"] });
+        private void OnMpvFileLoaded(object sender, EventArgs e)
+        {
+            int fadeMs = Math.Clamp(screensaver.appConfig.GetInt("transitionDurationMs", 600), 100, 3000) / 2;
+            _overlay?.FadeInFromBlack(fadeMs);
+        }
 
-            if (this.screensaver.config.getPersistantBool("saveExifOnRotation")) {
-                bool backedUp = backupImageCheck(this.screensaver.config.getPersistantBool("backupExifOnRotation"));
+        private void OnMpvDurationDiscovered(object sender, double durationSec)
+        {
+            if (currentImage == null) return;
+            string path = imagePath();
+            if (!screensaver.appConfig.IsVideoFile(path)) return;
 
-                if (backedUp) {
+            if (screensaver.appConfig.GetString("videosPlay", "clip") == "entire" && durationSec > 0)
+            {
+                int ms = (int)Math.Min(int.MaxValue - 1000, durationSec * 1000.0);
+                if (ms > timer.Interval)
+                {
+                    timer.Stop();
+                    timer.Interval = ms;
+                    startTimer();
+                }
+            }
+        }
+
+        private void OnMpvLoadFailedOrTimedOut(object sender, EventArgs e)
+        {
+            Debug.WriteLine($"Skipping stalled/unplayable file on monitor {id + 1}: {imagePath()}");
+            _overlay?.FadeInFromBlack(150);
+            nextImage(1, false);
+            showImage(false);
+        }
+
+        private void OnMpvEndFile(object sender, int error)
+        {
+            if (error < 0)
+            {
+                OnMpvLoadFailedOrTimedOut(sender, EventArgs.Empty);
+            }
+        }
+
+        private void ShowPreviewImage(string sourcePath)
+        {
+            if (_previewBox == null || screensaver.appConfig.IsVideoFile(sourcePath)) return;
+            Task.Run(() =>
+            {
+                try
+                {
+                    return ImageTranscodeCache.NeedsTranscode(sourcePath, screensaver.appConfig)
+                        ? ImageTranscodeCache.LoadBitmapForWallpaper(sourcePath)
+                        : new Bitmap(sourcePath);
+                }
+                catch { return null; }
+            }).ContinueWith(t =>
+            {
+                if (IsDisposed || _previewBox == null || t.Result == null) return;
+                var old = _previewBox.Image;
+                _previewBox.Image = t.Result;
+                old?.Dispose();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        public void readMetadataImage()
+        {
+            if (currentImage == null) return;
+            _currentRotationDeg = 0;
+
+            long imgId = Convert.ToInt64(currentImage["id"]);
+            string metaStr = screensaver.fileNodes.getMetadataById(imgId);
+            quickMetadata = new MetadataTemplate(metaStr, screensaver.appConfig.GetString("quickMetadata"));
+
+            if (screensaver.appConfig.GetBool("exifRotate", true) && !screensaver.appConfig.IsVideoFile(imagePath()))
+            {
+                if (quickMetadata.metadata.TryGetValue("orientation#", out string orientStr) && int.TryParse(orientStr, out int orient))
+                {
+                    _currentRotationDeg = orient switch
+                    {
+                        3 => 180,
+                        6 => 90,
+                        8 => 270,
+                        _ => 0
+                    };
+                }
+            }
+        }
+
+        public void rotateImage(int deg)
+        {
+            _currentRotationDeg = (_currentRotationDeg + deg) % 360;
+            showImage(false);
+
+            if (screensaver.appConfig.GetBool("saveExifOnRotation") && currentImage != null)
+            {
+                string path = imagePath();
+                if (!backupImageCheck(screensaver.appConfig.GetBool("backupExifOnRotation"))) return;
+
+                try
+                {
                     int[] rotate90 = { 1, 8, 3, 6, 1, 0, 2, 7, 4, 5, 2 };
                     int[] rotate180 = { 1, 3, 1, 2, 4, 2, 5, 7, 5, 6, 8, 6 };
                     int orientation = 1;
-                    // Try reading orientation from file to ensure it's up to date
-                    try {
-                        orientation = Convert.ToByte(this.screensaver.fileNodes.exifToolCommand(Convert.ToString(this.currentImage["path"]) + "\n-Orientation#").Replace("Orientation\t", ""));
-                    } catch (Exception e) {
-                        orientation = 1;
-                        if (this.quickMetadata.metadata.ContainsKey("orientation#")) {
-                            orientation = Convert.ToByte(this.quickMetadata.metadata["orientation#"]);
-                        }
-                    }
+                    if (quickMetadata?.metadata.TryGetValue("orientation#", out string oStr) == true)
+                        int.TryParse(oStr, out orientation);
+                    if (orientation < 1 || orientation > 8) orientation = 1;
 
                     int i = 0;
                     int newOrientation = orientation;
-                    if (deg == 180) {
-                        while (rotate180[i] != orientation) i++;
+                    if (deg == 180)
+                    {
+                        while (i < rotate180.Length - 1 && rotate180[i] != orientation) i++;
                         newOrientation = rotate180[i + 1];
-                    } else {
-                        while (rotate90[i] != orientation) i++;
-                        if (deg == 90) i--; else i++;
-                        if (i < 0) i = 3;
+                    }
+                    else
+                    {
+                        while (i < rotate90.Length - 1 && rotate90[i] != orientation) i++;
+                        if (deg == 90) i = i > 0 ? i - 1 : 3;
+                        else i++;
                         newOrientation = rotate90[i];
                     }
-                    try {
-                        // Save orientation to file
-                        this.screensaver.fileNodes.exifToolCommand(Convert.ToString(this.currentImage["path"]) + "\n-P\n-overwrite_original\n-n\n-Orientation=" + newOrientation);
-                        if (this.imageSettings.ContainsKey("rawCached")) {
-                            File.Delete(Convert.ToString(this.imageSettings["rawCached"]));
-                        } else {
-                            // Update metadata in DB
-                            string meta = this.screensaver.fileNodes.exifToolGetMetadata(Convert.ToString(this.currentImage["path"]) + Constants.ExifToolMetadataOptions, Convert.ToInt32(this.currentImage["id"]));
-                            this.screensaver.fileNodes.addMetadataToDB(Convert.ToInt32(this.currentImage["id"]), meta);
-                        }
-                    } catch (Exception e) {
-                        this.showInfoOnMonitor(e.Message, true);
-                        backedUp = false;
-                    }
-                    this.showInfoOnMonitor(this.info + "<br/>File saved", true);
+
+                    screensaver.fileNodes.exifToolCommand($"{path}\n-P\n-overwrite_original\n-n\n-Orientation={newOrientation}");
+                    string meta = screensaver.fileNodes.exifToolGetMetadata(path + Constants.ExifToolMetadataOptions, Convert.ToInt64(currentImage["id"]));
+                    screensaver.fileNodes.addMetadataToDB(Convert.ToInt64(currentImage["id"]), meta);
+                    showInfoOnMonitor("Orientation saved", false, true);
+                }
+                catch (Exception e)
+                {
+                    showInfoOnMonitor(e.Message, true);
                 }
             }
         }
 
-        public void rateImage(int rating) {
-            //deg = ;
-            if (this.screensaver.config.getPersistantBool("saveExifRating")) {
-                bool backedUp = backupImageCheck(this.screensaver.config.getPersistantBool("backupOnExifRating"));
+        public void rateImage(int rating)
+        {
+            if (!screensaver.appConfig.GetBool("saveExifRating") || currentImage == null)
+            {
+                showInfoOnMonitor("Ratings not enabled in settings", true);
+                return;
+            }
+            if (!backupImageCheck(screensaver.appConfig.GetBool("backupOnExifRating")))
+            {
+                showInfoOnMonitor("Backup failed - star rating not set", true);
+                return;
+            }
 
-                if (backedUp) {
-                    try {
-                        int ratingPercent = 0;
-                        switch (rating) {
-                            case 1: ratingPercent = 1; break;
-                            case 2: ratingPercent = 25; break;
-                            case 3: ratingPercent = 50; break;
-                            case 4: ratingPercent = 75; break;
-                            case 5: ratingPercent = 99; break;
-                        }
-                        // Save orientation to file
-                        this.screensaver.fileNodes.exifToolCommand(Convert.ToString(this.currentImage["path"]) + "\n-P\n-overwrite_original\n-n\n-RatingPercent=" + ratingPercent + "\n-Rating=" + rating);
-                        if (this.imageSettings.ContainsKey("rawCached")) {
-                            File.Delete(Convert.ToString(this.imageSettings["rawCached"]));
-                        } else {
-                            // Update metadata in DB
-                            string meta = this.screensaver.fileNodes.exifToolGetMetadata(Convert.ToString(this.currentImage["path"]) + Constants.ExifToolMetadataOptions, Convert.ToInt32(this.currentImage["id"]));
-                            this.screensaver.fileNodes.addMetadataToDB(Convert.ToInt32(this.currentImage["id"]), meta);
-                        }
-                        this.showInfoOnMonitor("Star rating set to<br/><div class='rating r" + rating + "'>" + rating + " stars</div>", true);
-                    } catch (Exception e) {
-                        this.showInfoOnMonitor(e.Message, true);
-                        backedUp = false;
-                    }
-                } else {
-                    this.showInfoOnMonitor("Backup failed<br/>Star rating not set", true);
-                }
-            } else {
-                this.showInfoOnMonitor("Ratings not enabled in settings<br/>[S > Metadata > Image rating]", true);
+            try
+            {
+                int ratingPercent = rating switch { 1 => 1, 2 => 25, 3 => 50, 4 => 75, 5 => 99, _ => 0 };
+                string path = imagePath();
+                screensaver.fileNodes.exifToolCommand($"{path}\n-P\n-overwrite_original\n-n\n-RatingPercent={ratingPercent}\n-Rating={rating}");
+                string meta = screensaver.fileNodes.exifToolGetMetadata(path + Constants.ExifToolMetadataOptions, Convert.ToInt64(currentImage["id"]));
+                screensaver.fileNodes.addMetadataToDB(Convert.ToInt64(currentImage["id"]), meta);
+                showInfoOnMonitor($"Star rating set to {rating} stars", true);
+            }
+            catch (Exception e)
+            {
+                showInfoOnMonitor(e.Message, true);
             }
         }
 
-        public double resizeRatio(int rotate) {
-            this.imageSettings["resizeRatio"] = 1;
-            if (this.quickMetadata != null && this.quickMetadata.metadata.ContainsKey("imagewidth") && this.quickMetadata.metadata.ContainsKey("imageheight")) {
-                int width;
-                int height;
-                try {
-                    width = Convert.ToInt32(Regex.Match(this.quickMetadata.metadata["imagewidth"], @"\d+").Value);
-                    height = Convert.ToInt32(Regex.Match(this.quickMetadata.metadata["imageheight"], @"\d+").Value);
-                } catch (Exception e) {
-                    this.showInfoOnMonitor("Error determining width/height of media:" + Environment.NewLine + e.Message);
-                    return 1;
-                }
-
-                Rectangle newR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, false, false);
-                Rectangle oldR;
-                Rectangle coverR;
-                if (rotate == 90 || rotate == 270) {
-                    // Internet Explorer fits image into boundaries before rotating
-                    // Swap width, height values
-                    // Determine size ratio between un-rotated and rotated image
-                    this.imageSettings["resizeRatioCover"] = null;
-
-                    // Set reseizeRatioCover for non stretched images
-                    //if (!this.screensaver.config.getPersistantBool("stretchSmallImages")) {
-                        oldR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(height, width)), this.Bounds, true, false);
-                        coverR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, true, true);
-                        this.imageSettings["resizeRatioCover"] = (float)coverR.Width / oldR.Height;
-                    //} 
-
-                            //oldR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(height, width)), this.Bounds, false, false);
-                    //coverR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, false, true);
-                    // Set reseizeRatioCover for stretched images
-                    //if (this.imageSettings["resizeRatioCover"] == null) this.imageSettings["resizeRatioCover"] = (float)coverR.Width / oldR.Height;
-
-                    this.quickMetadata.metadata["imagewidth"] = Convert.ToString(height);
-                    this.quickMetadata.metadata["imageheight"] = Convert.ToString(width);
-                    int temp = height;
-                    height = width;
-                    width = temp;
-                    if (width > this.Bounds.Width || height > this.Bounds.Height) {
-                        if (this.screensaver.config.getPersistantString("fitTo") == "cover") this.imageSettings["resizeRatio"] = this.imageSettings["resizeRatioCover"];
-                        else this.imageSettings["resizeRatio"] = (float)oldR.Height / (float)newR.Width;
-                    }
-                } else {
-                }
-                if (this.screensaver.config.getPersistantBool("stretchSmallImages") && width < this.Bounds.Width && height < this.Bounds.Height) {
-                    // Check if IE will resize the image before rotation
-                    float ratio = 1;
-                    if ((rotate == 90 || rotate == 270) && (height < this.Bounds.Width || width < this.Bounds.Height)) {
-                        newR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(height, width)), this.Bounds, false, false);
-                        if (newR.Width != height) {
-                            ratio = ((float)newR.Width / height);
-                        }
-                    }
-                    //oldR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, true, false);
-                    //newR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, true, true);
-                    //this.imageSettings["resizeRatio"] = (float)newR.Width / width;
-                    //   oldR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, true, false);
-                    newR = Constants.FitIntoBounds(new Rectangle(this.Bounds.Location, new Size(width, height)), this.Bounds, true, false);
-                    this.imageSettings["resizeRatio"] = ((float)newR.Width / width) / ratio;
-                }
+        public bool backupImageCheck(bool backItUp)
+        {
+            if (!backItUp || currentImage == null) return true;
+            string path = imagePath();
+            string bak = path + ".bak";
+            if (!File.Exists(bak))
+            {
+                try { File.Copy(path, bak); }
+                catch (Exception e) { showInfoOnMonitor(e.Message, true); return false; }
             }
-            return Convert.ToDouble(this.imageSettings["resizeRatio"]);
+            return true;
         }
 
-        public void readMetadataImage() {
-            if (this.currentImage != null) {
-                //string metadata = "";
-                string rawMetadata = null;
+        public void renameFile()
+        {
+            string path = imagePath();
+            if (string.IsNullOrEmpty(path)) return;
+            using var dlg = new Form
+            {
+                Text = "Rename File",
+                Width = 460,
+                Height = 140,
+                StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false
+            };
+            var tb = new TextBox { Left = 14, Top = 16, Width = 415, Text = Path.GetFileName(path) };
+            var ok = new Button { Text = "Rename", Left = 260, Top = 54, Width = 80, DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Cancel", Left = 349, Top = 54, Width = 80, DialogResult = DialogResult.Cancel };
+            dlg.Controls.AddRange(new Control[] { tb, ok, cancel });
+            dlg.AcceptButton = ok;
+            dlg.CancelButton = cancel;
 
-                this.imageSettings.Clear();
-                this.imageSettings["metadata"] = "";
+            Cursor.Show();
+            var res = dlg.ShowDialog(this);
+            Cursor.Hide();
 
-                string path = Convert.ToString(this.currentImage["path"]);
-                string root = "";
-                string filename = Path.GetFileNameWithoutExtension(path);
-                string extension = Path.GetExtension(path);
-                List<string> folders = Utils.stringToList(Convert.ToString(this.screensaver.config.getPersistant("folders")));
-                foreach (string folder in folders) {
-                    if (path.StartsWith(folder)) {
-                        root = folder;
-                        break;
+            if (res == DialogResult.OK && !string.IsNullOrWhiteSpace(tb.Text) && tb.Text != Path.GetFileName(path))
+            {
+                string target = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, tb.Text);
+                if (File.Exists(target))
+                {
+                    MessageBox.Show($"'{target}' already exists!", "File exists", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                else
+                {
+                    try
+                    {
+                        File.Move(path, target);
+                        screensaver.fileNodes.updatePath(Convert.ToInt64(currentImage["id"]), target);
+                        currentImage["path"] = target;
+                        UpdateOverlayTextState();
                     }
-                }
-                // Whatever is leftover are the subfolders
-                string subfolders = path.Substring(root.Length, path.Length - root.Length - filename.Length - extension.Length);
-
-                this.imageSettings["path.root"] = root;
-                this.imageSettings["path.subfolders"] = subfolders;
-                this.imageSettings["path.filename"] = filename;
-                this.imageSettings["path.extension"] = extension;
-
-                if (this.currentImage.Table.Columns.Contains("all")) {
-                    rawMetadata = Convert.ToString(this.currentImage["all"]);
-                }
-                if (rawMetadata == null || rawMetadata == "") {
-                    rawMetadata = this.screensaver.fileNodes.getMetadataById(Convert.ToInt32(this.currentImage["id"]));
-                    if (rawMetadata == null) {
-                        try {
-                            rawMetadata = this.screensaver.fileNodes.exifToolGetMetadata(Convert.ToString(this.currentImage["path"]) + Constants.ExifToolMetadataOptions, Convert.ToInt32(this.currentImage["id"]));
-                        } catch (System.IO.FileNotFoundException fnfe) {
-                            this.imageSettings["metadata"] = "ExifTool not found: '" + this.screensaver.config.getPersistant("exifTool") + "'";
-                        } catch (Exception e) {
-                            this.imageSettings["metadata"] = e.Message;
-                        }
-                    }
-                }
-                if (rawMetadata != null && rawMetadata != "") {
-                    this.quickMetadata = new MetadataTemplate(rawMetadata, Utils.HtmlDecode(this.screensaver.config.getPersistantString("quickMetadata")));
-                    this.imageSettings["metadata"] = this.quickMetadata.fillTemplate();
-                }
-                this.imageSettings["mediatype"] = "image";
-                if (Convert.ToString(this.screensaver.config.getPersistant("videoExtensions")).IndexOf(Path.GetExtension(Convert.ToString(this.currentImage["path"]).ToLower())) > -1) {
-                    this.imageSettings["mediatype"] = "video";
-                }
-                switch(Path.GetExtension(Convert.ToString(this.currentImage["path"]).ToLower())) {
-                    case ".wmv": case ".avi":
-                        this.imageSettings["mediatype"] = "object";
-                    break;
-                }
-                switch (Convert.ToString(this.imageSettings["mediatype"])) {
-                    case "image":
-                        this.imageSettings["stretchSmallImages"] = this.screensaver.config.getPersistantBool("stretchSmallImages");
-                        int rotate = 0;
-                        if (this.screensaver.config.getPersistantBool("exifRotate")) {
-                            if (this.quickMetadata != null && this.quickMetadata.metadata.ContainsKey("orientation#")) {
-                                switch (Convert.ToInt32(this.quickMetadata.metadata["orientation#"])) {
-                                    case (int)Constants.Orientation.Rotate_180: rotate = 180; break;
-                                    case (int)Constants.Orientation.Rotate_90_CW: 
-                                    case (int)Constants.Orientation.Mirror_Horizontal_Rotate_90_CW: 
-                                        rotate = 90; 
-                                    break;
-                                    case (int)Constants.Orientation.Rotate_270_CW:
-                                    case (int)Constants.Orientation.Mirror_Horizontal_Rotate_270_CW: 
-                                        rotate = 270; 
-                                    break;
-                                }
-                            }
-                            this.resizeRatio(rotate);
-                            if (rotate != 0) {
-                                this.imageSettings["exifRotate"] = rotate;
-                            }
-                        }
-                        if (this.quickMetadata != null && this.quickMetadata.metadata.ContainsKey("imagewidth") && this.quickMetadata.metadata.ContainsKey("imageheight")) {
-                            int width;
-                            int height;
-                            try { 
-                                width = Convert.ToInt32(Regex.Match(this.quickMetadata.metadata["imagewidth"], @"\d+").Value);
-                                height = Convert.ToInt32(Regex.Match(this.quickMetadata.metadata["imageheight"], @"\d+").Value);
-                            } catch (Exception e) {
-                                this.showInfoOnMonitor("Error determining width/height of media:" + Environment.NewLine + e.Message);
-                                return;
-                            }
-
-                            float imgRatio = (float)width / (float)height;
-                            this.imageSettings["width"] = width;
-                            this.imageSettings["height"] = height;
-                            this.imageSettings["ratio"] = imgRatio;
-                            this.imageSettings["backgroundImage"] = this.screensaver.config.getPersistantBool("backgroundImage");
-                            this.imageSettings["imageShadow"] = this.screensaver.config.getPersistantBool("imageShadow");
-                            this.imageSettings["fitTo"] = this.screensaver.config.getPersistantString("fitTo");
-
-                            bool fitToDimensionHeight;
-                            if ((double)this.Bounds.Width / (double)this.Bounds.Height < (double)width / (double)height) {
-                                //this.imageSettings["fitToDimension"] = "height";
-                                fitToDimensionHeight = true;
-                            } else {
-                                //this.imageSettings["fitToDimension"] = "width";
-                                fitToDimensionHeight = false;
-                            }
-
-                            if (fitToDimensionHeight) this.imageSettings["fitToDimension"] = "height";
-                            else this.imageSettings["fitToDimension"] = "width";
-/*
-                            this.imageSettings["smallUnstretchedImage"] = false;
-                            if (!this.screensaver.config.getPersistantBool("stretchSmallImages") && width < this.Bounds.Width && height < this.Bounds.Height) {
-                                this.imageSettings["smallUnstretchedImage"] = true;
-
-                            }*/
-
-                            if (rotate != 90 && rotate != 270 && this.screensaver.getNrMonitors() > 1 && this.screensaver.config.getPersistantBool("stretchPanoramas") && imgRatio >= (this.screensaver.desktopRatio * (1 - Convert.ToDouble(this.screensaver.config.getPersistant("stretchPanoramaTolerance"))/100))) {
-                                if (this.screensaver.config.getPersistantBool("stretchSmallImages") || width > this.Bounds.Width || height > this.Bounds.Height) {
-                                    //this.imageSettings["fitToDimension"] = "width";
-                                    this.imageSettings["pano"] = true;
-                                    Rectangle pano, cover;
-                                    pano = Constants.FitIntoBounds(new Rectangle(0, 0, width, height), this.screensaver.Desktop, this.screensaver.config.getPersistantBool("stretchSmallImages"), this.screensaver.config.getPersistantString("fitTo") == "cover");
-                                    cover = Constants.FitIntoBounds(new Rectangle(0, 0, width, height), this.screensaver.Desktop, this.screensaver.config.getPersistantBool("stretchSmallImages"), true);
-                                    if (this.id != 0 && this.Bounds.Height != this.screensaver.monitors[0].Bounds.Height) {
-                                        this.imageSettings["pano.top"] = (this.Bounds.Height - pano.Height) / 2;
-                                        this.imageSettings["pano.cover.top"] = (this.Bounds.Height - cover.Height) / 2;
-                                    } else {
-                                        this.imageSettings["pano.top"] = pano.Y - this.Bounds.Y;
-                                        this.imageSettings["pano.cover.top"] = cover.Y - this.Bounds.Y;
-                                    }
-                                    this.imageSettings["pano.width"] = pano.Width;
-                                    this.imageSettings["pano.left"] = pano.X - this.Bounds.X;
-                                    this.imageSettings["pano.height"] = pano.Height;
-                                    this.imageSettings["pano.cover.width"] = cover.Width;
-                                    this.imageSettings["pano.cover.left"] = cover.X - this.Bounds.X;
-                                    this.imageSettings["pano.cover.height"] = cover.Height;
-                                }
-                            } else {
-                                for (int i = 0; i < this.screensaver.monitors.Length; i++) {
-                                    this.screensaver.monitors[i].panoramaPart = false;
-                                }
-                            }
-                        }
-                    break;
-                    case "object": 
-                    case "video":
-                        this.imageSettings["stretchSmallVideos"] = this.screensaver.config.getPersistantBool("stretchSmallVideos");
-                        this.imageSettings["showcontrols"] = this.screensaver.config.getPersistantBool("showControls");
-                        this.imageSettings["loop"] = this.screensaver.config.getPersistantBool("videosLoop");
-                        this.imageSettings["mute"] = this.screensaver.config.getPersistantBool("videosMute");
-                        this.imageSettings["videosPlay"] = this.screensaver.config.getPersistantString("videosPlay");
-                    break;
-                }
-            }
-        }
-
-        public void showImage(bool animated) {
-            if (this.currentImage != null) {
-                this.imageSettings["play.interval"] = this.timer.Interval;
-                this.imageSettings["animated"] = Convert.ToString(animated).ToLower();
-                if (animated) {
-                    this.imageSettings["effect"] = this.screensaver.config.getRandomEffect();
-                }
-                try {
-                    var bgw = new BackgroundWorker();
-                    if (this.screensaver.config.getPersistantBool("rawUseConverter") && (Convert.ToString(this.screensaver.config.getPersistant("rawExtensions")).IndexOf(Path.GetExtension(Convert.ToString(this.currentImage["path"])).ToLower()) > -1)) {
-                        this.info = this.showInfoOnMonitor("Converting from RAW to JPEG <span class='wait'></span>", false, false);
-                    }
-                    bgw.DoWork += (object sender, DoWorkEventArgs e) => {
-                        try {
-                            e.Result = this.screensaver.fileNodes.checkImageCache(Convert.ToString(this.currentImage["path"]), this.id, ref this.imageSettings);
-                        } catch (Exception f) {
-                            // Error message is never displayed?!?
-                            this.screensaver.monitors[this.id].showInfoOnMonitor(f.Message, true);
-                        }
-                    };
-                    bgw.RunWorkerCompleted += (object sender, RunWorkerCompletedEventArgs e) => {
-                        if (this.imageSettings.ContainsKey("raw") && Convert.ToBoolean(this.imageSettings["raw"])) {
-                            this.imageSettings["exifRotate"] = 0;
-                            this.imageSettings["resizeRatio"] = 1;
-                            this.imageSettings["rawCached"] = e.Result;
-                        }
-                        if (animated && this.imageSettings.ContainsKey("effect") && this.imageSettings["effect"] != null && this.imageSettings["effect"].ToString().IndexOf("panzoom") > 0) {
-                            try {
-                                Rectangle covered = Constants.FitIntoBounds(new Rectangle(new Point(0, 0), new Size(Convert.ToInt32(this.imageSettings["width"]), Convert.ToInt32(this.imageSettings["height"]))), this.Bounds, true, false);
-                                Rectangle fit = Constants.FitIntoBounds(new Rectangle(new Point(0, 0), new Size(Convert.ToInt32(this.imageSettings["width"]), Convert.ToInt32(this.imageSettings["height"]))), this.Bounds, true, true);
-                                double ratio = Constants.ratioFitIntoBounds(covered, this.Bounds, true, true);
-                                //this.imageSettings["resizeRatioCover"] = ;
-
-                                double scaleFrom = (1 + rnd.NextDouble() * 0.5);
-                                double scaleTo = (1 + rnd.NextDouble() * 0.5);
-
-                                int horizontal = (this.Bounds.X - fit.X);
-                                int vertical = (this.Bounds.Y - fit.Y);
-                                /*
-                                int translateFromX = rnd.Next(horizontal * -1, horizontal);
-                                int translateFromY = rnd.Next(vertical * -1, vertical);
-                                int translateToX = rnd.Next(horizontal * -1, horizontal);
-                                int translateToY = rnd.Next(vertical * -1, vertical);
-                                */
-                                int translateFromX = rnd.Next(Convert.ToInt32((horizontal * -1) / (ratio * scaleFrom)), Convert.ToInt32(horizontal / (ratio * scaleFrom)));
-                                int translateFromY = rnd.Next(Convert.ToInt32((vertical * -1) / (ratio * scaleFrom)), Convert.ToInt32(vertical / (ratio * scaleFrom)));
-                                int translateToX = rnd.Next(Convert.ToInt32((horizontal * -1) / (ratio * scaleTo)), Convert.ToInt32(horizontal / (ratio * scaleTo)));
-                                int translateToY = rnd.Next(Convert.ToInt32((vertical * -1) / (ratio * scaleTo)), Convert.ToInt32(vertical / (ratio * scaleTo)));
-
-                                this.imageSettings["panzoom.interval"] = this.timer.Interval / 1000 + 2;
-                                this.imageSettings["panzoom.scale.from"] = ratio * scaleFrom;
-                                this.imageSettings["panzoom.scale.to"] = ratio * scaleTo;
-                                this.imageSettings["panzoom.offset.from"] = "";
-                                this.imageSettings["panzoom.offset.to"] = "";
-                                this.imageSettings["panzoom.rotate"] = "";
-
-                                if (this.screensaver.config.getPersistantBool("exifRotate") && Convert.ToInt16(this.imageSettings["exifRotate"]) != 0) this.imageSettings["panzoom.rotate"] = " rotate(" + this.imageSettings["exifRotate"] + "deg)";
-
-                                this.imageSettings["panzoom.offset.from"] = "translate(" + translateFromX + "px, " + translateFromY + "px)";
-                                this.imageSettings["panzoom.offset.to"] = "translate(" + translateToX + "px, " + translateToY + "px)";
-                                /*
-                                this.imageSettings["metadata"] =
-                                    "horz/vert: " + horizontal + ", " + vertical + "<br/>" +
-                                    "from: " + this.imageSettings["panzoom.offset.from"] + "<br/>" +
-                                    "to: " + this.imageSettings["panzoom.offset.to"] + "<br/>" +
-                                    "scale from: " + this.imageSettings["panzoom.scale.from"] + "<br/>" +
-                                    "scale to: " + this.imageSettings["panzoom.scale.to"] + "<br/>" +
-                                    this.imageSettings["metadata"];*/
-                            } catch (Exception ex) {
-                                this.imageSettings["effect"] = null;
-                            }
-                        }
-                        this.showInfoOnMonitor(this.info, false, true);
-                        try {
-                            this.browser.Document.InvokeScript("showImage", new Object[] { e.Result, "<span class='folder'>" + Convert.ToString(this.currentImage["path"]) + "</span>", JsonConvert.SerializeObject(this.imageSettings) });
-                        } catch (Exception f) {
-                            this.showInfoOnMonitor(f.Message, true);
-                        }
-                    };
-                    string path = "";
-                    object[] prms = new object[] { path };
-                    bgw.RunWorkerAsync(prms);
-                } catch (Exception e) {
-                    this.showInfoOnMonitor(e.Message, true);
-                }
-            }
-        }
-
-        public string saveDebug() {
-            string filename = "_M" + (this.id + 1) + "_" + DateTime.Now.ToString("yyyyMMddhhmmss") + ".html";
-            string path = this.browser.Url.LocalPath.Replace(Constants.MonitorHtmlFile, filename);
-            try {
-                string log;
-                log = "<!--" + Environment.NewLine + JsonConvert.SerializeObject(this.currentImage) + Environment.NewLine + "-->";
-                File.WriteAllText(path, this.browser.Document.GetElementsByTagName("HTML")[0].OuterHtml + Environment.NewLine + log);
-            } catch (Exception) {
-                path = Path.Combine(Constants.getProgramDataFolder(), Constants.DataFolder, filename);
-                try {
-                    File.WriteAllText(path, this.browser.Document.GetElementsByTagName("HTML")[0].OuterHtml);
-                } catch (Exception e) {
-                    this.showInfoOnMonitor("Error exporting HTML to '" + path + "'" + Environment.NewLine + e.Message, false, true);
-                    return null;
-                }
-            } 
-            this.info = this.showInfoOnMonitor("HTML exported to " + path, false, false);
-            return path;
-        }
-
-        public void renameFile() {
-            this.Focus();
-            string input = Microsoft.VisualBasic.Interaction.InputBox("New name", "Rename", Path.GetFileName(Convert.ToString(this.currentImage["path"])));
-            if (input != "" && input != Path.GetFileName(Convert.ToString(this.currentImage["path"]))) {
-                string target = Path.Combine(Path.GetDirectoryName(Convert.ToString(this.currentImage["path"])), input);
-                if (File.Exists(target)) {
-                    MessageBox.Show("Can't rename file to" + Environment.NewLine + "'" + target + "'" + Environment.NewLine + "Already exists!", "File exists", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                } else {
-                    try {
-                        System.IO.File.Move(Convert.ToString(this.currentImage["path"]), target);
-                        this.screensaver.fileNodes.updatePath(Convert.ToInt32(this.currentImage["id"]), target);
-                    } catch (Exception e) {
+                    catch (Exception e)
+                    {
                         MessageBox.Show(e.Message, "Error renaming file", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
             }
         }
 
-        public static string NoImagesFoundMessage(bool readOnly) {
-            if (readOnly) return Constants.NoImagesFound + Constants.CloseOtherVersions + Constants.PressSForSetup;
-            else return Constants.NoImagesFound + Constants.PressSForSetup;
+        public static string NoImagesFoundMessage(bool readOnly)
+        {
+            return readOnly
+                ? $"{Constants.NoImagesFound}\n{Constants.CloseOtherVersions}\n{Constants.PressSForSetup}"
+                : $"{Constants.NoImagesFound}\n{Constants.PressSForSetup}";
         }
 
-        /**
-         * Check whether 
-         *      file exists and 
-         *      is not hidden if hidden files are ignore
-         * If it doesn't exists 
-         *      delete from DB and 
-         *      set currentImage to null
-         * Return true if file exists otherwise false
-         **/
-        public bool fileExistsOnDisk(DataRow dr) {
+        public bool fileExistsOnDisk(DataRow dr)
+        {
             if (dr == null) return true;
-
-            bool delete = false;
-            if (!File.Exists(Convert.ToString(dr["path"]))) delete = true;
-            else {
-                FileInfo fi = new FileInfo(Convert.ToString(dr["path"]));
-                delete = !(!this.screensaver.config.getPersistantBool("ignoreHiddenFiles") || (this.screensaver.config.getPersistantBool("ignoreHiddenFiles") && (fi.Attributes & FileAttributes.Hidden) != FileAttributes.Hidden));
-            }
-            if (delete) {
-                this.screensaver.fileNodes.deleteFromDB(Convert.ToInt32(dr["id"]));
-
-                this.currentImage = null;
-                this.resetFilterCount++;
-                if (this.resetFilterCount > 10) {
-                    this.resetFilterCount = 0;
-                    this.screensaver.fileNodes.resetFilter();
+            string p = Convert.ToString(dr["path"]);
+            bool delete = string.IsNullOrEmpty(p) || !File.Exists(p);
+            if (!delete && screensaver.appConfig.GetBool("ignoreHiddenFiles", true))
+            {
+                try
+                {
+                    if ((File.GetAttributes(p) & FileAttributes.Hidden) == FileAttributes.Hidden)
+                        delete = true;
                 }
-                if (this.screensaver.fileNodes.getNrImagesFilter() == 0) {
-                    this.screensaver.showInfoOnMonitors(Monitor.NoImagesFoundMessage(this.screensaver.readOnly), true);
+                catch { delete = true; }
+            }
+
+            if (delete)
+            {
+                screensaver.fileNodes.deleteFromDB(Convert.ToInt64(dr["id"]));
+                currentImage = null;
+                if (++resetFilterCount > 10)
+                {
+                    resetFilterCount = 0;
+                    screensaver.fileNodes.resetFilter();
+                }
+                if (screensaver.fileNodes.getNrImagesFilter() == 0)
+                {
+                    screensaver.showInfoOnMonitors(NoImagesFoundMessage(screensaver.readOnly), true);
                 }
                 return false;
             }
             return true;
         }
 
-        public DataRow offsetImage(int i) {
-            if (this.screensaver.config.getOrder() == Config.Order.Random) {
-                if (this.id == 0 || !this.isMonitor0PanoramaImage(true)) {
-                    this.offset += i;
-                    //this.seedImage = this.currentImage;
-                    this.currentImage = this.screensaver.fileNodes.getImageById(Convert.ToInt32(this.seedImageId), this.offset);
+        public DataRow offsetImage(int i)
+        {
+            if (screensaver.GetOrder() == Config.Order.Random)
+            {
+                offset += i;
+                currentImage = screensaver.fileNodes.getImageById(seedImageId, offset);
+                readMetadataImage();
+                return currentImage;
+            }
+            return i > 0 ? nextImage(1, false) : previousImage(1, false);
+        }
+
+        public void historyAdd(long id)
+        {
+            history.Add(id);
+            int max = screensaver.appConfig.GetInt("maxHistory", 10000);
+            if (max > 0)
+            {
+                while (history.Count > max)
+                {
+                    historyPointer--;
+                    history.RemoveAt(0);
                 }
-                this.readMetadataImage();
-                return this.currentImage;
-            } else {
-                // this.readMetadataImage() called in methods below;
-                if (i > 0) return this.nextImage(1, false);
-                // ToDo check for panoramaShown bugs
-                else return this.previousImage(1, false);
             }
         }
 
-
-        public void historyAdd(long id) {
-            this.history.Add(id);
-            long max = Convert.ToInt32(this.screensaver.config.getPersistant("maxHistory"));
-            if (max > 0) while (this.history.Count() > max) {
-                    // Decrease historyPointer first to be on the safe side
-                    this.historyPointer--;
-                    this.history.RemoveAt(0);
-                }
-        }
-
-        public void setHistory(List<long> history, int offset) {
-            this.history = history;
-            this.historyPointer = history.Count;
+        public void setHistory(List<long> history, int offset)
+        {
+            this.history = history ?? new List<long>();
+            this.historyPointer = this.history.Count;
             this.offset = offset;
         }
 
-        public List<long> historyLastEntries(int count) {
-            int start;
-            start = this.historyPointer - count +1;
-            if (start < 0) start = 0;
-            if (this.history.Count < start + count) count = this.history.Count - start;
-            if (count < 0) return new List<long>();
-            return this.history.GetRange(start, count);
-        }
-/*
-        public int getPanoramaOffset() {
-            return getPanoramaOffset(false);
+        public List<long> historyLastEntries(int count)
+        {
+            if (count <= 0 || history.Count == 0) return new List<long>();
+            int start = Math.Max(0, historyPointer - count + 1);
+            int take = Math.Min(count, history.Count - start);
+            return take > 0 ? history.GetRange(start, take) : new List<long>();
         }
 
-        public int getPanoramaOffset(bool isInitial) {
-            if (this.id > 0 && this.screensaver.monitors[0].imageSettings != null && Convert.ToBoolean(this.screensaver.monitors[0].imageSettings["pano"])) {
-                //if (!isInitial) return 0;//
-                return this.screensaver.monitors[0].offset;
-                //else return this.screensaver.monitors[0].offset*-1;
-                //return 0;
-                //this.showInfoOnMonitor("Panorama not stretched as offset not 0<br/>Offset monitor 1: " + this.screensaver.monitors[0].offset + "; Offset monitor " + (this.id + 1) + ": " + this.offset);
-            }
-            return this.offset;
-        }
-        */
-/*        public DataRow previousImage() {
-            return this.previousImage(1);
-        }*/
+        public DataRow previousImage(int step, bool panoramaShownPreviously, bool setCurrentImage = true)
+        {
+            DataRow nextRow = currentImage;
+            long nextSeed = seedImageId;
+            int nextPtr = historyPointer;
 
-        public bool isMonitor0PanoramaImage(bool setAsCurrent) {
-            if (this.screensaver.monitors[0].imageSettings != null && Convert.ToBoolean(this.screensaver.monitors[0].imageSettings["pano"])) {
-                this.panoramaPart = true;
-                if (setAsCurrent) this.currentImage = this.screensaver.monitors[0].currentImage;
-                return true;
-            }
-            return false;
-        }
-
-        /**
-         * Note step parameter for prevoiusImage is always positive unlike offset which indicates direction.
-         **/
-        public DataRow previousImage(int step, bool panoramaShownPreviously) { 
-            return this.previousImage(step, panoramaShownPreviously, true); 
-        }
-        public DataRow previousImage(int step, bool panoramaShownPreviously, bool setCurrentImage) {
-            DataRow currentImage = this.currentImage;
-            long seedImageId = this.seedImageId;
-            int historyPointer = this.historyPointer;
-
-            if (this.screensaver.config.getOrder() == Config.Order.Random) {
-                if (this.id == 0 || this.id > 0 && !panoramaShownPreviously) {
-                    historyPointer -= step;
-                    if (historyPointer < 0) {
-                        historyPointer = 0;
-                        this.showInfoOnMonitor("You've reached the first image");
-                    }
-                    if (!setCurrentImage && this.history.Count <= historyPointer) {
-                        historyPointer = this.history.Count-1;
-                        this.showInfoOnMonitor("You've reached the last image");
-                    }
-                    long imageId = -1;
-                    if (this.history.Count > 0)
-                        imageId = this.history[historyPointer];
-                    currentImage = this.screensaver.fileNodes.getImageById(imageId, this.offset);
-                    seedImageId = imageId;
+            if (screensaver.GetOrder() == Config.Order.Random)
+            {
+                nextPtr -= step;
+                if (nextPtr < 0)
+                {
+                    nextPtr = 0;
+                    showInfoOnMonitor("You've reached the first image");
                 }
-                isMonitor0PanoramaImage(true);
-            } else {
-                if (this.id == 0 && currentImage != null) {
-                    // Previous navigation is flawwed only possible fix is keep record of which images shown
-                    // If panorama found, there is no way to tell whether it was shown on screen 2 only or across screens 1 + 2
-
-                    // Optimised panoramas 
-                    //this.currentImage = this.screensaver.fileNodes.getSequentialImage(Convert.ToInt32(this.currentImage["id"]), (step * -1));
-                    // Optimised for displaying regular images (skips some panoramas)
-                    int nrMonitors = this.screensaver.monitors.Length;
-                    if (this.screensaver.currentMonitor != Screensaver.CM_ALL) nrMonitors = 1;
-                    int stepBy = (step + nrMonitors - 1) * -1;
-                    if (this.screensaver.config.getPersistantString("mmImages") == "same" || (setCurrentImage && this.screensaver.config.getPersistantString("mmImages") == "slide")) {
-                        stepBy = step * -1;
-                    }
-                    currentImage = this.screensaver.fileNodes.getSequentialImage(Convert.ToInt32(currentImage["id"]), stepBy, !setCurrentImage);
-                } else {
-                    if (!isMonitor0PanoramaImage(true)) {
-                        currentImage = this.screensaver.fileNodes.getSequentialImage(1, !setCurrentImage);
-                    }
+                if (history.Count > 0)
+                {
+                    if (nextPtr >= history.Count) nextPtr = history.Count - 1;
+                    long imgId = history[nextPtr];
+                    nextRow = screensaver.fileNodes.getImageById(imgId, offset);
+                    nextSeed = imgId;
                 }
             }
-            if (!fileExistsOnDisk(currentImage)) return this.previousImage(1, panoramaShownPreviously, setCurrentImage);
-            if (setCurrentImage) {
-                this.currentImage = currentImage;
-                this.seedImageId = seedImageId;
-                this.historyPointer = historyPointer;
-                this.readMetadataImage();
-                return this.currentImage;
-            } else {
-                return currentImage;
+            else if (currentImage != null)
+            {
+                int nrMon = screensaver.currentMonitor != Screensaver.CM_ALL ? 1 : screensaver.monitors.Length;
+                int stepBy = (screensaver.appConfig.GetString("mmImages") == "same" || (setCurrentImage && screensaver.appConfig.GetString("mmImages") == "slide"))
+                    ? step * -1
+                    : (step + nrMon - 1) * -1;
+                nextRow = screensaver.fileNodes.getSequentialImage(Convert.ToInt64(currentImage["id"]), stepBy, !setCurrentImage);
             }
-            
+
+            if (nextRow != null && !fileExistsOnDisk(nextRow))
+                return previousImage(1, panoramaShownPreviously, setCurrentImage);
+
+            if (setCurrentImage)
+            {
+                currentImage = nextRow;
+                seedImageId = nextSeed;
+                historyPointer = nextPtr;
+                readMetadataImage();
+            }
+            return nextRow;
         }
 
-        public DataRow nextImage(int step, bool panoramaShownPreviously) {
-            if (this.id != 0) {
-                // Note check for same / slide previousImage is performed in RPS.cs
-                if (this.screensaver.config.getPersistantString("mmImages") == "same") {
-                    this.currentImage = this.screensaver.monitors[0].currentImage;
-                    this.readMetadataImage();
-                    return this.currentImage;
+        public DataRow nextImage(int step, bool panoramaShownPreviously)
+        {
+            if (id != 0)
+            {
+                string mm = screensaver.appConfig.GetString("mmImages", "different");
+                if (mm == "same")
+                {
+                    currentImage = screensaver.monitors[0].currentImage;
+                    readMetadataImage();
+                    return currentImage;
                 }
-                if (this.screensaver.config.getPersistantString("mmImages") == "slide") {
-                    int extra;
-                    if (this.screensaver.config.getOrder() == Config.Order.Random) extra = 0; else extra = -1;
-                    this.currentImage = this.screensaver.monitors[0].previousImage(this.id + extra, panoramaShownPreviously, false);
-                    this.readMetadataImage();
-                    return this.currentImage;
+                if (mm == "slide")
+                {
+                    int extra = screensaver.GetOrder() == Config.Order.Random ? 0 : -1;
+                    currentImage = screensaver.monitors[0].previousImage(id + extra, panoramaShownPreviously, false);
+                    readMetadataImage();
+                    return currentImage;
                 }
             }
-            if (this.id == 0 || !this.isMonitor0PanoramaImage(true)) {
-                if (this.screensaver.fileNodes == null) return null;
-                if (this.screensaver.config.getOrder() == Config.Order.Random) {
-                    this.historyPointer += step;
-                    if (this.historyPointer < this.history.Count()) {
-                        this.currentImage = this.screensaver.fileNodes.getImageById(this.history[this.historyPointer], this.offset);
-                        if (this.currentImage != null) this.seedImageId = Convert.ToInt32(this.currentImage["id"]);
-                    } else {
-                        this.historyPointer = this.history.Count();
-                        this.currentImage = this.screensaver.fileNodes.getRandomImage();
-                        if (this.currentImage != null) {
-                            this.historyAdd(Convert.ToInt32(this.currentImage["id"]));
-                            this.seedImageId = Convert.ToInt32(this.currentImage["id"]);
-                            if (this.offset != 0) {
-                                this.currentImage = this.screensaver.fileNodes.getImageById(this.seedImageId, this.offset);
-                            }
-                        }
+
+            if (screensaver.fileNodes == null) return null;
+
+            if (screensaver.GetOrder() == Config.Order.Random)
+            {
+                historyPointer += step;
+                if (historyPointer < history.Count)
+                {
+                    currentImage = screensaver.fileNodes.getImageById(history[historyPointer], offset);
+                    if (currentImage != null) seedImageId = Convert.ToInt64(currentImage["id"]);
+                }
+                else
+                {
+                    historyPointer = history.Count;
+                    currentImage = screensaver.fileNodes.getRandomImage();
+                    if (currentImage != null)
+                    {
+                        long cid = Convert.ToInt64(currentImage["id"]);
+                        historyAdd(cid);
+                        seedImageId = cid;
+                        if (offset != 0) currentImage = screensaver.fileNodes.getImageById(seedImageId, offset);
                     }
-                } else {
-                    this.currentImage = this.screensaver.fileNodes.getSequentialImage(step);
                 }
-                if (!fileExistsOnDisk(this.currentImage)) return this.nextImage(step, panoramaShownPreviously);
             }
-            if (this.currentImage != null) { 
-                this.screensaver.appendDebugFile(this.id, Convert.ToString(this.currentImage["path"]));
-                this.readMetadataImage();
+            else
+            {
+                currentImage = screensaver.fileNodes.getSequentialImage(step);
             }
-            return this.currentImage;
+
+            if (currentImage != null && !fileExistsOnDisk(currentImage))
+                return nextImage(step, panoramaShownPreviously);
+
+            if (currentImage != null)
+            {
+                screensaver.appendDebugFile(id, Convert.ToString(currentImage["path"]));
+                readMetadataImage();
+            }
+            return currentImage;
         }
 
-        public bool trySetNextImage(long seedImageId) {
-            if (this.screensaver.config.getOrder() == Config.Order.Random) {
-                if (this.historyPointer == this.history.Count()-1) {
-                    this.historyAdd(seedImageId);
-                    return true;
-                } else return false;
-            } else {
-                this.panoramaPart = true;
+        public void setTimerInterval()
+        {
+            if (id == 0 || !screensaver.appConfig.GetBool("syncScreens", true))
+            {
+                int timeout = Math.Max(1, screensaver.appConfig.GetInt("timeout", 10)) * 1000;
+                if (screensaver.appConfig.GetBool("variableTimeout"))
+                {
+                    int tMin = Math.Max(1000, Math.Min(timeout, screensaver.appConfig.GetInt("timeoutMax", 20) * 1000));
+                    int tMax = Math.Max(tMin, screensaver.appConfig.GetInt("timeoutMax", 20) * 1000);
+                    timeout = rnd.Next(tMin, tMax + 1);
+                }
+                timer.Interval = timeout;
             }
-
-            return false;
+            if (screensaver.appConfig.GetBool("syncScreens", true) && id == 0 && screensaver.monitors != null)
+            {
+                foreach (var m in screensaver.monitors)
+                {
+                    if (m != null) m.timer.Interval = timer.Interval;
+                }
+            }
         }
 
-        public void jsOverrideTimerInterval(float duration) {
-            duration *= 1000;
-            if (duration > this.timer.Interval && this.screensaver.config.getPersistantString("videosPlay") == "entire") {
-                int monitorID = this.id;
-                if (this.screensaver.config.syncMonitors()) monitorID = Screensaver.CM_ALL;
-                for (int i = 0; i < this.screensaver.monitors.Length; i++) {
-                    if (this.screensaver.monitors[i] != null) {
-                        if (monitorID == Screensaver.CM_ALL || monitorID == i) {
-                            this.screensaver.monitors[i].timer.Stop();
-                            if (i <= this.id || this.screensaver.monitors[i].timer.Interval < Convert.ToInt32(duration)) this.screensaver.monitors[i].timer.Interval = Convert.ToInt32(duration);
-                            this.screensaver.monitors[i].timer.Start();
-                        }
+        public void timer_Tick(object sender, EventArgs e)
+        {
+            nextImage(1, false);
+            if (currentImage == null || string.IsNullOrEmpty(imagePath()))
+            {
+                timer.Interval = Math.Min(60000, timer.Interval * 2);
+                return;
+            }
+
+            setTimerInterval();
+            showImage(true);
+
+            if (id == 0 && screensaver.appConfig.GetBool("syncScreens", true) && screensaver.monitors != null)
+            {
+                for (int i = 1; i < screensaver.monitors.Length; i++)
+                {
+                    if (screensaver.currentMonitor == Screensaver.CM_ALL || screensaver.currentMonitor == i)
+                    {
+                        screensaver.monitors[i].timer.Stop();
+                        screensaver.monitors[i].nextImage(1, false);
+                        screensaver.monitors[i].showImage(true);
                     }
                 }
             }
         }
 
-        public void setTimerInterval() {
-            if (this.id == 0 || !this.screensaver.config.syncMonitors()) {
-                int timeout;
-                try {
-                    timeout = Convert.ToInt32(this.screensaver.config.getPersistant("timeout")) * 1000;
-                } catch (Exception e) {
-                    timeout = 10;
-                }
-                if (timeout < 1) timeout = 1000;
-                if (this.screensaver.config.getPersistantBool("variableTimeout")) {
-                    int min;
-                    int max;
-                    rnd.Next();
-                    try {
-                        min = Math.Min(timeout, Convert.ToInt32(this.screensaver.config.getPersistant("timeoutMax")) * 1000);
-                    } catch (Exception e) {
-                        min = 10;
-                    }
-                    try {
-                        max = Math.Max(timeout, Convert.ToInt32(this.screensaver.config.getPersistant("timeoutMax")) * 1000);
-                    } catch (Exception e) {
-                        max = 20;
-                    }
-                    if (min < 1000) min = 1000;
-                    if (max < min) max = min;
-                    timeout = rnd.Next(min, max);
-                }
-                this.timer.Interval = timeout;
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (!_isPreview)
+            {
+                SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+                _overlay?.Close();
+                _overlay?.Dispose();
+                _mpvView?.Dispose();
             }
-            if (this.screensaver.config.syncMonitors() && this.id == 0) {
-                for (int i = 0; i < this.screensaver.monitors.Length; i++) {
-                    if (this.screensaver.monitors[i] != null) {
-                        this.screensaver.monitors[i].timer.Interval = this.screensaver.monitors[0].timer.Interval;
-                    }
-                }
-            }
-        }
-
-        public void timer_Tick(object sender, EventArgs e) {
-            bool panoramaShownPreviously = this.isMonitor0PanoramaImage(true);
-            this.nextImage(1, panoramaShownPreviously);
-            if (this.currentImage == null || Convert.ToString(this.currentImage["path"]) == "") {
-                this.timer.Interval *= 2;
-                if (this.screensaver.config.persistantLoaded() && this.timer.Interval > Convert.ToInt32(this.screensaver.config.getPersistant("timeout")) * 1000) {
-                    this.setTimerInterval();
-                }
-            } else {
-                this.setTimerInterval();
-                this.showImage(true);
-                if (this.id == 0 && this.screensaver.config.syncMonitors()) {
-                    for (int i = 1; i < this.screensaver.monitors.Length; i++) {
-                        if (this.screensaver.currentMonitor == Screensaver.CM_ALL || this.screensaver.currentMonitor == i) {
-                            this.screensaver.monitors[i].timer.Stop();
-                            this.screensaver.monitors[i].nextImage(1, panoramaShownPreviously);
-                            this.screensaver.monitors[i].showImage(true);
-                        }
-                    }
-                }
-            }
+            _previewBox?.Image?.Dispose();
+            base.OnFormClosed(e);
         }
     }
 }

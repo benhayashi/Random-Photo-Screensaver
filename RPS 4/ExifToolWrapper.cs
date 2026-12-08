@@ -10,7 +10,6 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
-using System.Management;
 
 namespace ExifTool
 {
@@ -135,23 +134,10 @@ namespace ExifTool
         /// Kill a process, and all of its children, grandchildren, etc.
         /// </summary>
         /// <param name="pid">Process ID.</param>
-        private static void KillProcessAndChildren(Process p) {
-            KillProcessAndChildren(p.Id);
-        }
-        private static void KillProcessAndChildren(int pid) {
-            ManagementObjectSearcher searcher = new ManagementObjectSearcher
-              ("Select * From Win32_Process Where ParentProcessID=" + pid);
-            ManagementObjectCollection moc = searcher.Get();
-            foreach (ManagementObject mo in moc) {
-                KillProcessAndChildren(Convert.ToInt32(mo["ProcessID"]));
-            }
-            try {
-                Process proc = Process.GetProcessById(pid);
-                proc.Kill();
-            } catch (ArgumentException) {
-                // Process already exited.
-            } catch (System.ComponentModel.Win32Exception) {                
-            }
+        private static void KillProcessAndChildren(Process p)
+        {
+            if (p == null) return;
+            try { p.Kill(entireProcessTree: true); } catch { }
         }
 
         public void Stop()

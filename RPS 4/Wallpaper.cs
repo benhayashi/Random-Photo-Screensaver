@@ -1,212 +1,183 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Data;
+using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using Microsoft.Win32;
+using RPS.Media;
 
-namespace RPS {
-    class Wallpaper {
+namespace RPS
+{
+    public class Wallpaper
+    {
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
-        
+
         private const uint SPI_SETDESKWALLPAPER = 20;
         private const uint SPIF_UPDATEINIFILE = 0x01;
         private const uint SPIF_SENDWININICHANGE = 0x02;
 
-        private Screensaver screensaver;
-        public Wallpaper(Screensaver screensaver) {
+        private readonly Screensaver screensaver;
+
+        public Wallpaper(Screensaver screensaver)
+        {
             this.screensaver = screensaver;
         }
 
-        public void resetDefaultWallpaper() {
+        public void resetDefaultWallpaper()
+        {
             SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, "", SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE);
-//            this.setWallpaper();
         }
 
-        public bool changeWallpaper() {
-            switch(this.screensaver.config.getPersistantString("wallpaperChange")) {
-                case "never": 
+        public bool changeWallpaper()
+        {
+            switch (screensaver.appConfig.GetString("wallpaperChange", "never"))
+            {
+                case "never":
                     return false;
-                break;
                 case "daily":
-                if (Convert.ToDateTime(this.screensaver.config.getPersistant("wallpaperLastChange")).Equals(DateTime.Today)) return false;
-                break;
+                    if (DateTime.TryParse(screensaver.appConfig.GetString("wallpaperLastChange"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
+                        && last.Date == DateTime.Today)
+                        return false;
+                    break;
             }
             return true;
         }
 
-        public void generateWallpaperFromSQL(string sql) {
+        public void generateWallpaperFromSQL(string sql)
+        {
             string[] paths = new string[Screen.AllScreens.Length];
-            // Run SQL limit = 10 * Screen.AllScreens.Length;
-
-            DataTable dt = this.screensaver.fileNodes.runSQLByPassFilter(sql + " ORDER BY RANDOM() LIMIT 10");
-            int m = 0;
-            int i = 0;
-            while (dt.Rows.Count > i && m < Screen.AllScreens.Length && paths[m] == null) {
-                paths[m] = Convert.ToString(dt.Rows[i]["path"]);
-                if (!File.Exists(paths[m])) paths[m] = null;
-                else {
-                    if (Convert.ToString(this.screensaver.config.getPersistant("videoExtensions")).ToLower().IndexOf(new FileInfo(paths[m]).Extension.ToLower()) > -1) {
-                        paths[m] = null;
-                    } else m++;
+            DataTable dt = screensaver.fileNodes.runSQLByPassFilter(sql + " ORDER BY RANDOM() LIMIT 10");
+            int m = 0, i = 0;
+            while (dt.Rows.Count > i && m < Screen.AllScreens.Length && paths[m] == null)
+            {
+                string candidate = Convert.ToString(dt.Rows[i]["path"]);
+                if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate) && !screensaver.appConfig.IsVideoFile(candidate))
+                {
+                    paths[m++] = candidate;
                 }
                 i++;
             }
-            this.generateWallpaper(paths);
+            generateWallpaper(paths);
         }
 
-        public void generateWallpaper() {
+        public void generateWallpaper()
+        {
             string[] paths = new string[Screen.AllScreens.Length];
-            for (int i = 0; i < Screen.AllScreens.Length; i++) {
-                int j = 0;
-                DataRow dr;
-                do {
-                    dr = this.screensaver.fileNodes.getRandomImage(0);
-                    paths[i] = Convert.ToString(dr["path"]);
-                    // no videos
-                    if (Convert.ToString(this.screensaver.config.getPersistant("videoExtensions")).ToLower().IndexOf(new FileInfo(paths[i]).Extension.ToLower()) > -1) {
-                        paths[i] = null;
+            for (int i = 0; i < Screen.AllScreens.Length; i++)
+            {
+                int attempts = 0;
+                while (paths[i] == null && attempts++ < 10)
+                {
+                    DataRow dr = screensaver.fileNodes.getRandomImage(0);
+                    if (dr == null) break;
+                    string candidate = Convert.ToString(dr["path"]);
+                    if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate) && !screensaver.appConfig.IsVideoFile(candidate))
+                    {
+                        paths[i] = candidate;
                     }
-                    j++;
-                } while (paths[i] == null && j < 10);
-            }
-            this.generateWallpaper(paths);
-        }
-
-        /**
-         * Set single screen wallpaper path
-         **/
-        public void generateWallpaper(long monitor, string path) {
-            string[] paths = new string[Screen.AllScreens.Length];
-            for (int i = 0; i < Screen.AllScreens.Length; i++) {
-                if (monitor == Screensaver.CM_ALL || monitor == i) {
-                    paths[i] = path;
                 }
             }
-            this.generateWallpaper(monitor, paths);
+            generateWallpaper(paths);
         }
 
-        public void generateWallpaper(string[] paths) {
-            this.generateWallpaper(Screensaver.CM_ALL, paths);
-        }
+        public void generateWallpaper(string[] paths) => generateWallpaper(Screensaver.CM_ALL, paths);
 
-        public void generateWallpaper(long monitor, string[] paths) {
-            // Wallpaper will have exact size of monitors so wallpaper style (Tile, Center, Stretch, Fit, Fill) shouldn't matter
+        public void generateWallpaper(long monitor, string[] paths)
+        {
             string wallpaperPath = Constants.selectProgramAppDataFolder(Constants.WallpaperFileName);
             Rectangle r = Constants.getDesktopBounds();
-            Bitmap wallpaper  = new Bitmap(r.Width, r.Height);
-            Graphics g = Graphics.FromImage(wallpaper);
+            using var wallpaper = new Bitmap(Math.Max(1, r.Width), Math.Max(1, r.Height));
+            using var g = Graphics.FromImage(wallpaper);
             GraphicsUnit units = GraphicsUnit.Pixel;
-            if (monitor != Screensaver.CM_ALL) {
-                if (File.Exists(wallpaperPath)) {
-                    try {
-                        Image old = Image.FromFile(wallpaperPath);
-                        g.DrawImage(old, old.GetBounds(ref units));
-                        old.Dispose();
-                    } catch (Exception ex) {
-                        this.screensaver.showInfoOnMonitors(ex.Message);
+
+            if (monitor != Screensaver.CM_ALL && File.Exists(wallpaperPath))
+            {
+                try
+                {
+                    using var old = Image.FromFile(wallpaperPath);
+                    g.DrawImage(old, old.GetBounds(ref units));
+                }
+                catch { }
+            }
+
+            Color bgColor;
+            try
+            {
+                bgColor = ColorTranslator.FromHtml(screensaver.appConfig.GetString("wallpaperBackgroundColour", "#000000"));
+            }
+            catch
+            {
+                bgColor = Color.Black;
+            }
+            using var fill = new SolidBrush(bgColor);
+
+            for (int i = 0; i < Screen.AllScreens.Length; i++)
+            {
+                if ((monitor != Screensaver.CM_ALL && monitor != i) || string.IsNullOrEmpty(paths[i]))
+                    continue;
+
+                Image image = null;
+                try
+                {
+                    image = ImageTranscodeCache.NeedsTranscode(paths[i], screensaver.appConfig)
+                        ? ImageTranscodeCache.LoadBitmapForWallpaper(paths[i])
+                        : Image.FromFile(paths[i]);
+                }
+                catch
+                {
+                    try { image = ImageTranscodeCache.LoadBitmapForWallpaper(paths[i]); } catch { }
+                }
+
+                if (image == null) continue;
+
+                using (image)
+                {
+                    Rectangle bounds = Screen.AllScreens[i].Bounds;
+                    if (bounds.X < 0) bounds.X += r.Width;
+                    if (bounds.Y < 0) bounds.Y += r.Height;
+
+                    g.FillRectangle(fill, bounds);
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+                    bool cover = screensaver.appConfig.GetString("wallpaperFitTo", "contain") == "cover";
+                    bool stretch = screensaver.appConfig.GetBool("wallpaperStretchSmall");
+                    Rectangle destRect = Constants.FitIntoBounds(new Rectangle(0, 0, image.Width, image.Height), bounds, stretch, cover);
+                    g.DrawImage(image, destRect, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+
+                    if (screensaver.appConfig.GetBool("wallpaperFilenames"))
+                    {
+                        float fontPx = Math.Max(14f, bounds.Height / 60f);
+                        using var font = new Font("Segoe UI", fontPx, FontStyle.Regular, GraphicsUnit.Pixel);
+                        g.DrawString(paths[i], font, Brushes.Black, bounds.Left + 17, bounds.Top + 17);
+                        g.DrawString(paths[i], font, Brushes.White, bounds.Left + 16, bounds.Top + 16);
                     }
                 }
             }
-            Color c = (Color)new ColorConverter().ConvertFromString(Convert.ToString(this.screensaver.config.getPersistant("wallpaperBackgroundColour")));
-            System.Drawing.Brush fill = new System.Drawing.SolidBrush(c);
 
-            for(int i = 0; i < Screen.AllScreens.Length; i++) {
-                if (monitor == Screensaver.CM_ALL || monitor == i) {
-                    bool readSuccess = false;
-                    Image image = null;
-                    try {
-                        image = Image.FromFile(paths[i]);
-                        readSuccess = true;
-                    } catch (OutOfMemoryException ex) {
-                        this.screensaver.monitors[i].showInfoOnMonitor("Out of memory reading '" + paths[i] + "' for wallpaper");
-                    } catch (FileNotFoundException ex) {
-                        this.screensaver.monitors[i].showInfoOnMonitor("File not found '" + paths[i] + "' for wallpaper");
-                    } catch (System.ArgumentNullException ex) {
-                        this.screensaver.monitors[i].showInfoOnMonitor("No file found for wallpaper");
-                    }
-                    if (readSuccess) {
-                        float imgRatio = (float)image.Width / (float)image.Height;
-                        string path = paths[i];
-                        // Panorama
-                        Rectangle bounds;
-                        Rectangle backgroundBounds;
-                        if (i == 0 && this.screensaver.config.getPersistantBool("stretchPanoramas") && imgRatio >= (this.screensaver.desktopRatio * (1 - Convert.ToDouble(this.screensaver.config.getPersistant("stretchPanoramaTolerance"))/100))) {
-                            // ToDo: Stretch wallpaper parts to fit monitor(s)
-                            bounds = this.screensaver.Desktop;
-                            i = Screen.AllScreens.Length;
-                        } else {
-                            bounds = Screen.AllScreens[i].Bounds;
-                            if (bounds.X < 0) bounds.X += r.Width;
-                            if (bounds.Y < 0) bounds.Y += r.Height;
-                        }
+            string dir = Path.GetDirectoryName(wallpaperPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
 
-                        g.FillRectangle(fill, bounds);
-                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-
-                        // Draw faded background image or covered front image
-                        if (this.screensaver.config.getPersistantBool("wallpaperBackgroundImage") || this.screensaver.config.getPersistantString("wallpaperFitTo") == "cover") {
-                            ColorMatrix colorMatrix = new ColorMatrix();
-                            if (this.screensaver.config.getPersistantString("wallpaperFitTo") == "cover") colorMatrix.Matrix33 = (float)1;
-                            else colorMatrix.Matrix33 = (float)0.5;
-                            ImageAttributes imageAttributes = new ImageAttributes();
-                            imageAttributes.SetColorMatrix(colorMatrix, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
-
-                            // Get scaled union of screen and image
-                            Rectangle source = Constants.FitIntoBounds(bounds, Rectangle.Round(image.GetBounds(ref units)), true, false);
-                            Point[] dest = {bounds.Location, new Point(bounds.Right, bounds.Top), new Point(bounds.Left, bounds.Bottom)};
-                            g.DrawImage(image, dest, source, GraphicsUnit.Pixel, imageAttributes, null);
-                        }
-
-                        // Draw font image only if not full cover
-                        if (this.screensaver.config.getPersistantString("wallpaperFitTo") != "cover") {
-                            g.DrawImage(image, Constants.FitIntoBounds(Rectangle.Round(image.GetBounds(ref units)), bounds, this.screensaver.config.getPersistantBool("wallpaperStretchSmall"), this.screensaver.config.getPersistantString("wallpaperFitTo") == "cover"), 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
-                        }
-                        
-                        if (this.screensaver.config.getPersistantBool("wallpaperFilenames")) {
-                            // ToDo: Get font settings from config.html
-                            Font font = new Font("Arial", 10);
-                            g.DrawString(path, font, new SolidBrush(Color.Black), bounds.Left + 1, bounds.Top + 1);
-                            g.DrawString(path, font, new SolidBrush(Color.White), bounds.Left, bounds.Top);
-                        }
-                    }
-                }
-            }
-            if (!Directory.Exists(Path.GetDirectoryName(wallpaperPath))) {
-                Cursor.Show();
-                if (DialogResult.OK != MessageBox.Show("Create folder '"+Path.GetDirectoryName(wallpaperPath)+"'>\n\nOk: Creates folder for backgrounds\nCancel doesn't change background image.", "Installation folder for background not found!", MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation)) {
-                    return;
-                }
-                Cursor.Hide();
-                Directory.CreateDirectory(Path.GetDirectoryName(wallpaperPath));
-            }
-            //try {
-            wallpaper.Save(wallpaperPath, System.Drawing.Imaging.ImageFormat.Bmp);
-            //} catch(Exception ex) {}
-
-            this.screensaver.config.setPersistant("wallpaperLastChange", Convert.ToString(DateTime.Today));
-            Utils.RunTaskScheduler(@"SetWallpaper", Application.ExecutablePath, "/x \"" + wallpaperPath + "\"");
-            //Wallpaper.setWallpaper(wallpaperPath);
+            wallpaper.Save(wallpaperPath, ImageFormat.Bmp);
+            screensaver.appConfig.Set("wallpaperLastChange", DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            setWallpaper(wallpaperPath);
         }
 
-        public static void setWallpaper(string wallpaperPath) {
-            if (File.Exists(wallpaperPath)) {
-                Registry.SetValue("HKEY_CURRENT_USER\\Control Panel\\Desktop", "TileWallpaper", "1");
-                Registry.SetValue("HKEY_CURRENT_USER\\Control Panel\\Desktop", "WallpaperStyle", "0");
-
+        public static void setWallpaper(string wallpaperPath)
+        {
+            if (File.Exists(wallpaperPath))
+            {
+                Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "TileWallpaper", "1");
+                Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallpaperStyle", "0");
                 SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, wallpaperPath, SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE);
             }
         }
     }
-
-
 }
