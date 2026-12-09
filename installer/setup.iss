@@ -30,5 +30,11 @@ Source: "{#PublishDir}\Random Photo Screensaver.scr"; DestDir: "{sys}"; Flags: i
 Root: HKLM; Subkey: "Software\RandomPhotoScreensaver"; ValueType: string; ValueName: "installFolder"; ValueData: "{app}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\abScreensavers.com\Random Photo Screensaver"; ValueType: string; ValueName: "installFolder"; ValueData: "{app}"
 
+[Icons]
+Name: "{group}\Configure Random Photo Screensaver"; Filename: "{app}\RPS5.exe"; Parameters: "/c"; WorkingDir: "{app}"
+Name: "{group}\Run Random Photo Screensaver"; Filename: "{app}\RPS5.exe"; Parameters: "/s"; WorkingDir: "{app}"
+Name: "{group}\Windows Screen Saver Settings"; Filename: "rundll32.exe"; Parameters: "shell32.dll,Control_RunDLL desk.cpl,,1"
+Name: "{group}\Uninstall Random Photo Screensaver"; Filename: "{uninstallexe}"
+
 [Run]
-Filename: "{app}\RPS5.exe"; Parameters: "/c"; Description: "Open Random Photo Screensaver Settings"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\RPS5.exe"; Parameters: "/c"; Description: "Configure Random Photo Screensaver"; Flags: nowait postinstall skipifsilent

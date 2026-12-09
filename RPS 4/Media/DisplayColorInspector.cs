@@ -277,6 +277,7 @@ namespace RPS.Media
             [PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool SupportsOverlays();
             [PreserveSig] int CheckOverlaySupport(int EnumFormat, IntPtr pConcernedDevice, out uint pFlags);
             [PreserveSig] int CheckOverlayColorSpaceSupport(int Format, int ColorSpace, IntPtr pConcernedDevice, out uint pFlags);
+            [PreserveSig] int DuplicateOutput1(IntPtr pDevice, uint Flags, uint SupportedFormatsCount, IntPtr pSupportedFormats, out IntPtr ppOutputDuplication);
             [PreserveSig] int GetDesc1(out DXGI_OUTPUT_DESC1 pDesc);
         }
 

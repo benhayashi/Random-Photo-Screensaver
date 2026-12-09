@@ -10,10 +10,14 @@
 
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of Random Photo Screensaver is already installed." />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Random Photo Screensaver" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Random Photo Screensaver" />
     </StandardDirectory>
 
     <StandardDirectory Id="System64Folder">
@@ -26,7 +30,7 @@
     </StandardDirectory>
 
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
-      <Files Include="$(var.PublishDir)\**">
+      <Files Include="$(var.PublishDir)\**\*">
         <Exclude Files="$(var.PublishDir)\Random Photo Screensaver.scr" />
       </Files>
       <Component Id="RegistryEntries" Guid="6E38D2F1-21A4-482B-9E15-210A474A88B4">
@@ -39,9 +43,25 @@
       </Component>
     </ComponentGroup>
 
+    <Component Id="StartMenuShortcuts" Directory="ApplicationProgramsFolder" Guid="8C12F9A4-7B3E-4C11-9D21-5E8F9A0B1234">
+      <Shortcut Id="ConfigureShortcut"
+                Name="Configure Random Photo Screensaver"
+                Target="[INSTALLFOLDER]RPS5.exe"
+                Arguments="/c"
+                WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="RunShortcut"
+                Name="Run Random Photo Screensaver"
+                Target="[INSTALLFOLDER]RPS5.exe"
+                Arguments="/s"
+                WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="CleanUpShortcuts" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\RandomPhotoScreensaver\Shortcuts" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
     <Feature Id="MainFeature" Title="Random Photo Screensaver" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="ScreensaverStub" />
+      <ComponentRef Id="StartMenuShortcuts" />
     </Feature>
   </Package>
 </Wix>

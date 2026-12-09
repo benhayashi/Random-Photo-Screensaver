@@ -51,9 +51,10 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           New-Item -ItemType Directory -Force -Path "installer/out" | Out-Null
+          $pubDir = (Resolve-Path "publish/app").Path
           $ver = "5.0.${{ github.run_number }}.0"
           $shortVer = "5.0.${{ github.run_number }}"
-          wix build installer/Package.wxs -d PublishDir="publish/app" -d ProductVersion="$ver" -arch x64 -o "installer/out/RandomPhotoScreensaver-$shortVer-x64.msi"
+          wix build installer/Package.wxs -d PublishDir="$pubDir" -d ProductVersion="$ver" -arch x64 -o "installer/out/RandomPhotoScreensaver-$shortVer-x64.msi"
 
       - name: Build Inno Setup EXE Installer
         shell: pwsh
