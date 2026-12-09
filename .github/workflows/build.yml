@@ -51,13 +51,16 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           New-Item -ItemType Directory -Force -Path "installer/out" | Out-Null
-          wix build installer/Package.wxs -d PublishDir="publish/app" -arch x64 -o "installer/out/RandomPhotoScreensaver-5.0.0-x64.msi"
+          $ver = "5.0.${{ github.run_number }}.0"
+          $shortVer = "5.0.${{ github.run_number }}"
+          wix build installer/Package.wxs -d PublishDir="publish/app" -d ProductVersion="$ver" -arch x64 -o "installer/out/RandomPhotoScreensaver-$shortVer-x64.msi"
 
       - name: Build Inno Setup EXE Installer
         shell: pwsh
         run: |
           if (Get-Command iscc -ErrorAction SilentlyContinue) {
-            iscc /DPublishDir="..\publish\app" installer\setup.iss
+            $shortVer = "5.0.${{ github.run_number }}"
+            iscc /DPublishDir="..\publish\app" /DAppVersion="$shortVer" installer\setup.iss
           } else {
             Write-Host "Inno Setup (iscc) not preinstalled; skipping .exe build."
           }

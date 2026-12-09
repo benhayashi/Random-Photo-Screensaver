@@ -1,11 +1,15 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef ProductVersion?>
+    <?define ProductVersion = "5.0.0.0"?>
+  <?endif?>
   <Package Name="Random Photo Screensaver"
            Manufacturer="benhayashi (Fork of abScreensavers.com)"
-           Version="5.0.0.0"
+           Version="$(var.ProductVersion)"
            UpgradeCode="9A8E3E67-4D2A-4D7E-A911-3F9B0E1D5B20"
            Scope="perMachine">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Random Photo Screensaver is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Random Photo Screensaver is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
