@@ -111,6 +111,8 @@ namespace RPS
                     "openExternal" => new { ok = Utils.LaunchExternal(payload.GetProperty("url").GetString()) },
                     "openAppData" => new { ok = OpenAppData() },
                     "checkUpdates" => await CheckGitHubUpdatesAsync(),
+                    "setAsDefaultScreensaver" => HandleSetAsDefaultScreensaver(),
+                    "testScreensaver" => HandleTestScreensaver(),
                     "saveAndClose" => HandleSaveAndClose(),
                     _ => new { error = $"Unknown action: {action}" }
                 };
@@ -322,6 +324,31 @@ namespace RPS
             {
                 return new { ok = false, error = ex.Message };
             }
+        }
+
+        private object HandleSetAsDefaultScreensaver()
+        {
+            screensaver.SaveConfig();
+            string sysScr = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Random Photo Screensaver.scr");
+            string localScr = Path.Combine(AppContext.BaseDirectory, "Random Photo Screensaver.scr");
+            string target = File.Exists(sysScr) ? sysScr : (File.Exists(localScr) ? localScr : Environment.ProcessPath);
+
+            if (string.IsNullOrEmpty(target) || !File.Exists(target))
+                return new { ok = false, error = "Screensaver executable not found." };
+
+            Screensaver.SetAsCurrentScreensaver(target);
+            return new { ok = true, path = target };
+        }
+
+        private object HandleTestScreensaver()
+        {
+            screensaver.SaveConfig();
+            string exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                return new { ok = false, error = "RPS5.exe not found." };
+
+            Process.Start(new ProcessStartInfo(exe, "/s") { UseShellExecute = true });
+            return new { ok = true };
         }
 
         private object HandleSaveAndClose()

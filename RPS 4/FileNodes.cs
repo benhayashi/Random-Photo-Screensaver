@@ -505,6 +505,10 @@ namespace RPS
                 {
                     screensaver.showInfoOnMonitors(Monitor.NoImagesFoundMessage(screensaver.readOnly), true);
                 }
+                else
+                {
+                    screensaver.ShowFirstImageIfEmpty();
+                }
                 showProgress();
             }
         }

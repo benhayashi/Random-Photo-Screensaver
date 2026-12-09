@@ -271,6 +271,13 @@
 
     document.getElementById("btnResetWallpaper").onclick = () => rpc("resetWallpaper");
     document.getElementById("btnOpenAppData").onclick = () => rpc("openAppData");
+    document.getElementById("btnTestScreensaver").onclick = () => rpc("testScreensaver");
+    document.getElementById("btnSetDefaultScreensaver").onclick = async () => {
+      const btn = document.getElementById("btnSetDefaultScreensaver");
+      const res = await rpc("setAsDefaultScreensaver");
+      btn.textContent = res && res.ok ? "Default Screensaver Set ✓" : "Failed to Set Default";
+      setTimeout(() => { btn.textContent = "Set as Default Screensaver"; }, 3000);
+    };
     document.getElementById("btnSaveClose").onclick = () => rpc("saveAndClose");
 
     document.getElementById("btnCheckUpdates").onclick = async () => {

@@ -208,6 +208,32 @@ namespace RPS
             return !createdNew;
         }
 
+        public static void SetAsCurrentScreensaver(string path) => setAsCurrentScreensaver(path);
+
+        public void ShowFirstImageIfEmpty()
+        {
+            if (monitors == null) return;
+            foreach (var m in monitors)
+            {
+                if (m == null || m.IsDisposed || m.currentImage != null) continue;
+                try
+                {
+                    m.BeginInvoke(() =>
+                    {
+                        if (m.IsDisposed || m.currentImage != null) return;
+                        m.nextImage(1, false);
+                        if (m.currentImage != null)
+                        {
+                            m.setTimerInterval();
+                            m.showImage(false);
+                            m.startTimer();
+                        }
+                    });
+                }
+                catch { }
+            }
+        }
+
         private static void setAsCurrentScreensaver(string path)
         {
             if (!File.Exists(path)) return;

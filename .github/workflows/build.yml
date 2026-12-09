@@ -32,7 +32,7 @@ jobs:
       - name: Publish self-contained x64 app & launcher
         run: |
           dotnet publish "RPS 4/RPS 4.csproj" -c Release -r win-x64 --self-contained true -o publish/app
-          dotnet publish "RPS Launcher/RPS Launcher/RPS Launcher.csproj" -c Release -r win-x64 --self-contained true -o publish/launcher
+          dotnet publish "RPS Launcher/RPS Launcher/RPS Launcher.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/launcher
           Copy-Item "publish/launcher/RPSLauncher.exe" "publish/app/Random Photo Screensaver.scr" -Force
 
       - name: Download libmpv-2.dll (x86_64) for runtime bundle
