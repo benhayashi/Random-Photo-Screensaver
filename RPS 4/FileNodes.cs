@@ -38,6 +38,8 @@ namespace RPS
 
         private int nrUnprocessedMetadata = -1;
         public long currentSequentialSeedId = -1;
+        private bool _initialMediaSignaled = false;
+        private int _filesSinceCheckpoint = 0;
 
         private object bwSender;
         private DoWorkEventArgs bwEvents;
@@ -101,6 +103,7 @@ namespace RPS
             nrFiles = 0;
             nrFolders = 0;
             nrUnprocessedMetadata = -1;
+            _initialMediaSignaled = false;
 
             foreach (var w in watchers)
             {
@@ -208,7 +211,12 @@ namespace RPS
 
         private void OnFileCreated(object source, FileSystemEventArgs e)
         {
-            addImage(e.FullPath);
+            try
+            {
+                var fi = new FileInfo(e.FullPath);
+                if (fi.Exists) addImage(fi);
+            }
+            catch { }
             showProgress();
         }
 
@@ -223,22 +231,61 @@ namespace RPS
             updatePath(fileDatabase.getIdFromPath(e.OldFullPath), e.FullPath);
         }
 
-        private void addImage(string filename)
+        private void addImage(FileInfo fi)
         {
             try
             {
-                var fi = new FileInfo(filename);
-                if (!fi.Exists) return;
-                if (!config.IsAllowedMediaFile(filename)) return;
+                if (fi == null || !config.IsAllowedMediaFile(fi.Name)) return;
                 if (ignoreHiddenFiles && (fi.Attributes & FileAttributes.Hidden) == FileAttributes.Hidden) return;
 
                 nrFiles++;
                 fileDatabase.addFileToDB(fi);
+
+                // If a filter (e.g. Landscape-only) is active and we haven't shown the first image yet,
+                // index this file's metadata inline so the slideshow starts immediately without waiting for the full 1TB scan.
+                if (!_initialMediaSignaled && IsFilterActive())
+                {
+                    long id = fileDatabase.getIdFromPath(fi.FullName);
+                    if (id > 0)
+                    {
+                        var meta = MediaMetadataReader.Read(fi.FullName, config.IsVideoFile(fi.FullName));
+                        fileDatabase.addMetadataToDB(
+                            id,
+                            meta.TabDelimitedMetadata,
+                            meta.RawWidth,
+                            meta.RawHeight,
+                            meta.Orientation,
+                            meta.DisplayWidth,
+                            meta.DisplayHeight,
+                            meta.MediaType,
+                            meta.IsHdr,
+                            meta.DurationSeconds);
+                        fileDatabase.resetFilter();
+                    }
+                }
+
+                if (!_initialMediaSignaled && fileDatabase.nrImagesFilter() > 0)
+                {
+                    _initialMediaSignaled = true;
+                    screensaver.ShowFirstImageIfEmpty();
+                }
+
+                if (++_filesSinceCheckpoint >= 2500)
+                {
+                    _filesSinceCheckpoint = 0;
+                    fileDatabase.storePersistant();
+                }
             }
             catch (Exception e)
             {
                 Debug.WriteLine("addImage error: " + e.Message);
             }
+        }
+
+        private bool IsFilterActive()
+        {
+            return config.GetBool("useFilter") ||
+                   !string.Equals(config.GetString("orientationFilter", "all"), "all", StringComparison.OrdinalIgnoreCase);
         }
 
         private void processFolders()
@@ -296,29 +343,33 @@ namespace RPS
                 try
                 {
                     int i = 0;
-                    foreach (string filename in Directory.EnumerateFiles(folder))
+                    var dirInfo = new DirectoryInfo(folder);
+                    foreach (FileInfo fi in dirInfo.EnumerateFiles())
                     {
                         i++;
-                        addImage(filename);
-                        if ((i % 25 == 0) && bwCancelled()) return;
+                        addImage(fi);
+                        if (i % 100 == 0)
+                        {
+                            System.Threading.Thread.Sleep(1);
+                            if (bwCancelled()) return;
+                        }
                     }
 
                     if (!excludeSubfolders)
                     {
-                        foreach (string subfolder in Directory.EnumerateDirectories(folder))
+                        foreach (DirectoryInfo subDir in dirInfo.EnumerateDirectories())
                         {
-                            var fa = File.GetAttributes(subfolder);
-                            if (!ignoreHiddenFolders || (fa & FileAttributes.Hidden) != FileAttributes.Hidden)
+                            if (!ignoreHiddenFolders || (subDir.Attributes & FileAttributes.Hidden) != FileAttributes.Hidden)
                             {
-                                string leaf = Path.GetFileName(subfolder).ToLowerInvariant();
+                                string leaf = subDir.Name.ToLowerInvariant();
                                 if (!excludedSubfolders.Contains(leaf))
                                 {
-                                    folders.Enqueue(subfolder);
+                                    folders.Enqueue(subDir.FullName);
                                 }
                             }
                             else
                             {
-                                fileDatabase.purgeMatchingParentPaths(subfolder);
+                                fileDatabase.purgeMatchingParentPaths(subDir.FullName);
                             }
                         }
                     }
