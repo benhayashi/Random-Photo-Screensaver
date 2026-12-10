@@ -25,6 +25,7 @@ namespace RPS
         private MonitorOverlayForm _overlay;
         private PictureBox _previewBox;
         private string _deviceName = string.Empty;
+        private Rectangle _targetBounds = Rectangle.Empty;
         private long _showRequestId = 0;
 
         public string info = "";
@@ -101,6 +102,10 @@ namespace RPS
         public Monitor(Rectangle bounds, int id, Screensaver screensaver)
             : this(id, screensaver, isPreview: false)
         {
+            _targetBounds = bounds;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
             Bounds = bounds;
             var screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds);
             _deviceName = screen?.DeviceName ?? string.Empty;
@@ -116,12 +121,32 @@ namespace RPS
             Size = parentRect.Size;
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            Keys code = keyData & Keys.KeyCode;
+            if (!_isPreview && code is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+            {
+                screensaver.HandleKeyCommand(keyData);
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void Monitor_Load(object sender, EventArgs e)
         {
             if (!_isPreview)
             {
+                if (_targetBounds != Rectangle.Empty)
+                {
+                    WindowState = FormWindowState.Normal;
+                    Bounds = _targetBounds;
+                    TopMost = true;
+                }
                 InitializeMpvAndOverlay();
                 SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+                BringToFront();
+                Activate();
+                Focus();
             }
 
             if (screensaver.action != Screensaver.Actions.Preview || id == 0)

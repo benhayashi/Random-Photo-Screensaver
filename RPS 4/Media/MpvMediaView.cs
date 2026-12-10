@@ -28,6 +28,14 @@ namespace RPS.Media
 
         public bool IsMpvReady => _mpv != IntPtr.Zero;
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys code = keyData & Keys.KeyCode;
+            if (code is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
         public MpvMediaView()
         {
             BackColor = Color.Black;

@@ -90,7 +90,7 @@ namespace RPS.Configuration
             _values["imageShadow"] = "false";
             _values["backgroundColour"] = "#000000";
             _values["transitionMode"] = "fade_to_black";
-            _values["transitionDurationMs"] = "600";
+            _values["transitionDurationMs"] = "1200";
             _values["useTransitions"] = "false"; // Additional transitions disabled by default
             _values["useTransitionsOnInput"] = "false";
             _values["rememberLast"] = "10";

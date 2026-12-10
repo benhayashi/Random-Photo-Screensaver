@@ -173,7 +173,14 @@
     toggleAspectInputs(currentConfig.orientationFilter || "all");
     const nits = Number(currentConfig.sdrWhiteNits || 0);
     document.getElementById("sdrNitsLabel").textContent = nits === 0 ? "Auto" : `${nits} nits`;
-    document.getElementById("fadeMsLabel").textContent = `${currentConfig.transitionDurationMs || 600} ms`;
+    document.getElementById("fadeMsLabel").textContent = `${currentConfig.transitionDurationMs || 1200} ms`;
+
+    const shuffleEl = document.getElementById("shufflePhotosToggle");
+    if (shuffleEl) {
+      const orderVal = String(currentConfig.order ?? "1").toLowerCase();
+      shuffleEl.checked = orderVal === "1" || orderVal === "random";
+      shuffleEl.addEventListener("change", () => setSetting("order", shuffleEl.checked ? "1" : "0"));
+    }
   }
 
   function renderMonitors(monitors) {

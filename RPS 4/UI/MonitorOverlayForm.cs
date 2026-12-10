@@ -8,20 +8,51 @@ using System.Windows.Forms;
 namespace RPS.UI
 {
     /// <summary>
-    /// Owned, click-through transparent overlay form placed above each Monitor's libmpv surface.
-    /// Handles smooth 60fps Fade-to-Black transitions and 4K-scaled HUD overlays (clock, filename, metadata, toast).
+    /// Owned, click-through overlay forms placed above each Monitor's libmpv surface:
+    /// 1. A hardware-composited pure-black FadeCurtainForm (Opacity 0..1) for artifact-free Fade-to-Black.
+    /// 2. A transparent 4K-scaled HUD overlay for clock, filename, metadata, and toast messages.
     /// </summary>
     public sealed class MonitorOverlayForm : Form
     {
+        private sealed class FadeCurtainForm : Form
+        {
+            public FadeCurtainForm(Rectangle bounds)
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = bounds;
+                ShowInTaskbar = false;
+                TopMost = true;
+                BackColor = Color.Black;
+                Opacity = 0.0;
+            }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    const int WS_EX_TRANSPARENT = 0x00000020;
+                    const int WS_EX_TOOLWINDOW = 0x00000080;
+                    const int WS_EX_NOACTIVATE = 0x08000000;
+                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                    return cp;
+                }
+            }
+
+            protected override bool ShowWithoutActivation => true;
+        }
+
+        private readonly FadeCurtainForm _curtain;
         private readonly System.Windows.Forms.Timer _animTimer;
         private readonly System.Windows.Forms.Timer _toastTimer;
         private readonly System.Windows.Forms.Timer _clockTimer;
         private readonly Stopwatch _fadeStopwatch = new();
 
-        private double _curtainAlpha = 0.0; // 0 = transparent, 1 = solid black
+        private double _curtainAlpha = 0.0;
         private double _fadeFrom = 0.0;
         private double _fadeTo = 0.0;
-        private int _fadeDurationMs = 300;
+        private int _fadeDurationMs = 600;
         private Action _onFadeComplete;
 
         private string _filenameText = string.Empty;
@@ -30,11 +61,13 @@ namespace RPS.UI
         private bool _showMetadata;
         private string _clockType = "none";
         private string _clockFormat = "HH:mm";
-        private DateTime _startTime = DateTime.Now;
+        private readonly DateTime _startTime = DateTime.Now;
         private string _toastText = string.Empty;
         private string _indexProgressText = string.Empty;
         private bool _showIndexProgress;
         private double _uiScale = 1.0;
+
+        private static readonly Color KeyColor = Color.FromArgb(1, 1, 1);
 
         public MonitorOverlayForm(Rectangle bounds, double uiScale = 1.0)
         {
@@ -43,10 +76,12 @@ namespace RPS.UI
             StartPosition = FormStartPosition.Manual;
             Bounds = bounds;
             ShowInTaskbar = false;
-            TopMost = false;
-            BackColor = Color.Magenta;
-            TransparencyKey = Color.Magenta;
+            TopMost = true;
+            BackColor = KeyColor;
+            TransparencyKey = KeyColor;
             DoubleBuffered = true;
+
+            _curtain = new FadeCurtainForm(bounds);
 
             _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             _animTimer.Tick += OnAnimationTick;
@@ -65,6 +100,12 @@ namespace RPS.UI
                 if (_clockType != "none") Invalidate();
             };
             _clockTimer.Start();
+        }
+
+        public new void Show(IWin32Window owner)
+        {
+            _curtain.Show(owner);
+            base.Show(_curtain);
         }
 
         protected override CreateParams CreateParams
@@ -102,14 +143,14 @@ namespace RPS.UI
         {
             _animTimer.Stop();
             _curtainAlpha = 1.0;
-            Invalidate();
+            _curtain.Opacity = 1.0;
         }
 
         public void ClearCurtainImmediate()
         {
             _animTimer.Stop();
             _curtainAlpha = 0.0;
-            Invalidate();
+            _curtain.Opacity = 0.0;
         }
 
         private void StartFade(double from, double to, int durationMs, Action onComplete)
@@ -125,10 +166,9 @@ namespace RPS.UI
         private void OnAnimationTick(object sender, EventArgs e)
         {
             double t = Math.Min(1.0, _fadeStopwatch.Elapsed.TotalMilliseconds / _fadeDurationMs);
-            // Smoothstep easing
             double eased = t * t * (3.0 - 2.0 * t);
             _curtainAlpha = _fadeFrom + (_fadeTo - _fadeFrom) * eased;
-            Invalidate();
+            _curtain.Opacity = Math.Clamp(_curtainAlpha, 0.0, 1.0);
 
             if (t >= 1.0)
             {
@@ -179,18 +219,10 @@ namespace RPS.UI
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(KeyColor);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            // 1. Fade-to-Black curtain
-            if (_curtainAlpha > 0.005)
-            {
-                int alpha = Math.Clamp((int)Math.Round(_curtainAlpha * 255), 0, 255);
-                using var blackBrush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0));
-                g.FillRectangle(blackBrush, ClientRectangle);
-            }
-
-            // 2. 4K-proportional HUD typography
             float baseFontSize = Math.Max(13f, (ClientSize.Height / 52f) * (float)_uiScale);
             float pad = baseFontSize * 1.1f;
 
@@ -234,8 +266,8 @@ namespace RPS.UI
         {
             var size = g.MeasureString(text, font);
             var rect = new RectangleF(x - 10, y - 6, size.Width + 20, size.Height + 12);
-            using var bg = new SolidBrush(Color.FromArgb(165, 12, 12, 14));
-            using var fg = new SolidBrush(Color.FromArgb(245, 255, 255, 255));
+            using var bg = new SolidBrush(Color.FromArgb(220, 14, 14, 18));
+            using var fg = new SolidBrush(Color.FromArgb(255, 248, 250, 252));
             using var path = CreateRoundedRect(rect, 8f);
             g.FillPath(bg, path);
             g.DrawString(text, font, fg, x, y);
@@ -260,6 +292,8 @@ namespace RPS.UI
                 _animTimer.Dispose();
                 _toastTimer.Dispose();
                 _clockTimer.Dispose();
+                _curtain?.Close();
+                _curtain?.Dispose();
             }
             base.Dispose(disposing);
         }

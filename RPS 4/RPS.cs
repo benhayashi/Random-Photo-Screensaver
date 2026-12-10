@@ -344,12 +344,18 @@ namespace RPS
             startTimers();
         }
 
-        private static int getStep(PreviewKeyDownEventArgs e)
+        private static int getStep(Keys keyData)
         {
-            if (e.Shift) return 5;
-            if (e.Control) return 25;
-            if (e.Alt) return 100;
+            if ((keyData & Keys.Shift) == Keys.Shift) return 5;
+            if ((keyData & Keys.Control) == Keys.Control) return 25;
+            if ((keyData & Keys.Alt) == Keys.Alt) return 100;
             return 1;
+        }
+
+        public void HandleKeyCommand(Keys keyData)
+        {
+            var args = new PreviewKeyDownEventArgs(keyData);
+            PreviewKeyDown(this, args);
         }
 
         public void PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
@@ -502,10 +508,10 @@ namespace RPS
                     if (monId < monitors.Length) { currentMonitor = monId; monitors[monId].IdentifyMonitor(); }
                     break;
                 case Keys.NumPad4: case Keys.Left:
-                    actionPrevious(getStep(e));
+                    actionPrevious(getStep(e.KeyData));
                     break;
                 case Keys.NumPad6: case Keys.Right:
-                    actionNext(getStep(e));
+                    actionNext(getStep(e.KeyData));
                     break;
                 case Keys.NumPad2: case Keys.Down:
                     stopTimers();
@@ -513,7 +519,7 @@ namespace RPS
                         if (currentMonitor == CM_ALL || currentMonitor == i)
                         {
                             monitors[i].timer.Stop();
-                            monitors[i].offsetImage(getStep(e));
+                            monitors[i].offsetImage(getStep(e.KeyData));
                             monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                         }
                     startTimers();
@@ -524,7 +530,7 @@ namespace RPS
                         if (currentMonitor == CM_ALL || currentMonitor == i)
                         {
                             monitors[i].timer.Stop();
-                            monitors[i].offsetImage(-getStep(e));
+                            monitors[i].offsetImage(-getStep(e.KeyData));
                             monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                         }
                     startTimers();
