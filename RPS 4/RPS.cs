@@ -10,6 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using RPS.Configuration;
+using RPS.IdleTv;
 
 namespace RPS
 {
@@ -25,6 +26,7 @@ namespace RPS
         public bool clipboardReady = false;
         private readonly IntPtr[] hwnds;
         private Keys previousKey;
+        private long _previousKeyTickMs;
         public bool configHidden = false;
         public int currentMonitor = CM_ALL;
 
@@ -42,6 +44,7 @@ namespace RPS
 
         private readonly System.Windows.Forms.Timer mouseMoveTimer;
         private static Mutex _instanceMutex;
+        private readonly System.Diagnostics.Stopwatch _startupStopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         private Screensaver(Actions action, bool readOnly, IntPtr[] hwnds)
         {
@@ -52,12 +55,14 @@ namespace RPS
 
             _settingsRepo = new SettingsRepository(Constants.selectProgramAppDataFolder(Constants.PersistantConfigFileName));
             appConfig = _settingsRepo.Load();
+            StartupProfiler.Mark("Screensaver: Settings loaded");
 
             if (action == Actions.Config)
             {
                 config = new Config(this);
                 config.PreviewKeyDown += PreviewKeyDown;
                 config.Show();
+                StartupProfiler.Mark("Screensaver: Config.Show() done");
             }
             else if (action == Actions.Wallpaper)
             {
@@ -72,7 +77,10 @@ namespace RPS
                 mouseMoveTimer.Tick += mouseMoveTimer_Tick;
 
                 initForScreensaverAndWallpaper();
+                StartupProfiler.Mark("Screensaver: initForScreensaverAndWallpaper() done");
+                EnsureIdleTvServices();
                 initializeMonitors();
+                StartupProfiler.Mark("Screensaver: initializeMonitors() done");
             }
         }
 
@@ -201,11 +209,83 @@ namespace RPS
             fileNodes?.OnExitCleanUp();
         }
 
+        private IdleTvWeatherService _weather;
+        private System.Windows.Forms.Timer _weatherTimer;
+
+        /// <summary>Snapshot of the Idle TV corner panel for the current moment (time/date from the clock, weather from the last refresh).</summary>
+        public IdleTvPanelState BuildIdlePanelState()
+        {
+            return IdleTvPanelBuilder.Build(appConfig, _weather?.Latest, DateTime.Now);
+        }
+
+        /// <summary>
+        /// Starts the background weather refresh when Idle TV + weather are enabled. Idempotent, and a complete no-op
+        /// (no network access at all) while Idle TV mode is off.
+        /// </summary>
+        public void EnsureIdleTvServices()
+        {
+            bool wanted = appConfig.GetBool("idleTvMode") && appConfig.GetBool("idleTvShowWeather", true);
+            if (!wanted)
+            {
+                _weatherTimer?.Stop();
+                return;
+            }
+
+            _weather ??= new IdleTvWeatherService(appConfig);
+            if (_weatherTimer == null)
+            {
+                _weatherTimer = new System.Windows.Forms.Timer { Interval = (int)IdleTvWeatherService.RefreshInterval.TotalMilliseconds };
+                _weatherTimer.Tick += async (_, _) => await _weather.RefreshAsync();
+            }
+
+            if (!_weatherTimer.Enabled)
+            {
+                _weatherTimer.Start();
+                _ = _weather.RefreshAsync();
+            }
+        }
+
+        public void RefreshIdleTvWeather()
+        {
+            if (_weather != null && _weatherTimer != null && _weatherTimer.Enabled)
+                _ = _weather.RefreshAsync();
+        }
+
+        public const string SingleInstanceMutexName = @"Local\RPS_Screensaver_SingleInstance";
+
+        public static bool IsScreensaverPlaybackRunning()
+        {
+            if (Mutex.TryOpenExisting(SingleInstanceMutexName, out var existing))
+            {
+                existing.Dispose();
+                return true;
+            }
+            return false;
+        }
+
         private static bool TryAcquireSingleInstance(Actions action)
         {
-            if (action == Actions.Preview) return false;
-            _instanceMutex = new Mutex(true, @"Local\RPS_Screensaver_SingleInstance", out bool createdNew);
+            if (action == Actions.Preview || action == Actions.Config) return false;
+            _instanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
             return !createdNew;
+        }
+
+        public void EnsureConfigIndexerStarted()
+        {
+            if (action != Actions.Config || applicationClosing) return;
+            if (IsScreensaverPlaybackRunning()) return;
+            if (fileNodes == null)
+            {
+                fileNodes = new FileNodes(appConfig, this);
+            }
+        }
+
+        public void ReleaseConfigIndexer()
+        {
+            if (action != Actions.Config || fileNodes == null) return;
+            var existing = fileNodes;
+            fileNodes = null;
+            existing.OnExitCleanUp();
         }
 
         public static void SetAsCurrentScreensaver(string path) => setAsCurrentScreensaver(path);
@@ -325,7 +405,6 @@ namespace RPS
                     monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                 }
             }
-            startTimers();
         }
 
         public void actionPrevious(int step)
@@ -341,7 +420,6 @@ namespace RPS
                     monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                 }
             }
-            startTimers();
         }
 
         private static int getStep(Keys keyData)
@@ -360,11 +438,13 @@ namespace RPS
 
         public void PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
         {
-            if (previousKey == e.KeyCode)
+            long nowMs = Environment.TickCount64;
+            if (sender != this && previousKey == e.KeyCode && (nowMs - _previousKeyTickMs) < 40)
             {
                 previousKey = Keys.None;
                 return;
             }
+            _previousKeyTickMs = nowMs;
 
             if (config != null && config.Visible && config.WindowState != FormWindowState.Minimized)
             {
@@ -519,10 +599,10 @@ namespace RPS
                         if (currentMonitor == CM_ALL || currentMonitor == i)
                         {
                             monitors[i].timer.Stop();
+                            monitors[i].showInfoOnMonitor(">>");
                             monitors[i].offsetImage(getStep(e.KeyData));
                             monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                         }
-                    startTimers();
                     break;
                 case Keys.NumPad8: case Keys.Up:
                     stopTimers();
@@ -530,10 +610,10 @@ namespace RPS
                         if (currentMonitor == CM_ALL || currentMonitor == i)
                         {
                             monitors[i].timer.Stop();
+                            monitors[i].showInfoOnMonitor("<<");
                             monitors[i].offsetImage(-getStep(e.KeyData));
                             monitors[i].showImage(appConfig.GetBool("useTransitionsOnInput"));
                         }
-                    startTimers();
                     break;
                 case Keys.F2:
                     for (int i = 0; i < monitors.Length; i++)
@@ -563,9 +643,11 @@ namespace RPS
                                     bool confirm = true;
                                     if (appConfig.GetBool("deleteKeyConfirmation", true))
                                     {
+                                        foreach (var m in monitors) m?.SetMonitorTopMost(false);
                                         Cursor.Show();
-                                        confirm = MessageBox.Show($"Delete '{Path.GetFileName(filename)}' to Recycle Bin?", "Confirm Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) == DialogResult.Yes;
+                                        confirm = MessageBox.Show(monitors[i], $"Delete '{Path.GetFileName(filename)}' to Recycle Bin?", "Confirm Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) == DialogResult.Yes;
                                         Cursor.Hide();
+                                        foreach (var m in monitors) m?.SetMonitorTopMost(true);
                                     }
                                     if (confirm)
                                     {
@@ -592,9 +674,20 @@ namespace RPS
             if (applicationClosing) return;
             applicationClosing = true;
             Cursor.Show();
+            if (monitors != null)
+            {
+                foreach (var m in monitors) m?.HideImmediate();
+            }
+            _weatherTimer?.Stop();
+            _weatherTimer?.Dispose();
             SaveConfig();
             fileNodes?.OnExitCleanUp();
             _instanceMutex?.Dispose();
+            if (action != Actions.Config)
+            {
+                // Avoid 2-5s libmpv/libavformat SMB teardown stalls on Form.Close() during screensaver exit.
+                Environment.Exit(0);
+            }
             Application.Exit();
         }
 
@@ -637,6 +730,7 @@ namespace RPS
         public void MouseMove(object sender, MouseEventArgs e)
         {
             if (config != null && config.Visible) { resetMouseMove(); return; }
+            if (_startupStopwatch.ElapsedMilliseconds < 600) { mouseX = e.X; mouseY = e.Y; return; }
 
             if (mouseX != -1 && mouseY != -1 && (mouseX != e.X || mouseY != e.Y))
             {
@@ -667,6 +761,7 @@ namespace RPS
         [STAThread]
         public static void Main(string[] args)
         {
+            StartupProfiler.Mark("Main: Start");
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

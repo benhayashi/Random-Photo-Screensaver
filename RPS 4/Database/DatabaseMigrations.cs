@@ -36,6 +36,8 @@ namespace RPS.Database
                     metainfoindexed INTEGER DEFAULT 0
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS FileNodes_Path ON FileNodes(path);
+                CREATE INDEX IF NOT EXISTS FileNodes_Path_NoCase ON FileNodes(path COLLATE NOCASE);
+                CREATE INDEX IF NOT EXISTS FileNodes_MetaIndexed ON FileNodes(metainfoindexed);
                 CREATE INDEX IF NOT EXISTS FileNodes_Parentpath ON FileNodes(parentpath);
                 CREATE INDEX IF NOT EXISTS FileNodes_Filename ON FileNodes(filename);
                 CREATE INDEX IF NOT EXISTS FileNodes_Size ON FileNodes(size);

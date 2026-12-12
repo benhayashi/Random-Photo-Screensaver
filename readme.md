@@ -1,79 +1,48 @@
-Random Photo Screensaver(tm) 4
-==========================
+# Random Photo Screensaver 5 (Modernized .NET 8 Edition)
 
-Random Photo Screensaver 4 (RPS4) is a photo slideshow screensaver written in Visual Studio C#. 
+Random Photo Screensaver (RPS 5) is a modernized Windows 10/11 photo & video slideshow screensaver built on **.NET 8**, **Direct3D 11 (`libmpv`)**, **WebView2**, **Magick.NET (HDRI)**, and **Microsoft.Data.Sqlite**.
 
-Download / preview
-------------------
-You can download the latest executable for Windows 7 & 8/8.1 from [abScreensavers.com](http://www.abscreensavers.com/random-photo-screensaver). This also showcases some of its many features.
+> **AI / Contributor Handoff**: See **[AGENTS.md](AGENTS.md)** for quick build/sandbox rules and invariants, and **[ARCHITECTURE_AND_HANDOFF.md](ARCHITECTURE_AND_HANDOFF.md)** for the complete technical architecture, SQLite schemas, JSON-RPC contract, and modernization changelog.
 
-Structure
----------
-RPS consists of two programs. A [launcher](https://github.com/marijnkampf/Random-Photo-Screensaver/tree/master/RPS%20Launcher) that resides in the users' Windows folder and the actual [Random Photo Screensaver](https://github.com/marijnkampf/Random-Photo-Screensaver/tree/master/RPS%204) program that resides in the installation folder including all required libraries. 
+## Highlights
 
-I've chosen for this option as it avoids cluttering the Windows folder with loads of files, makes installation of library files easier and avoids creating conflicts with existing library files.
+- **Hardware-Accelerated D3D11 Playback (`libmpv-2.dll`)**: Smooth native-framerate video & high-resolution photo rendering with D3D11VA hardware decoding, HDR10/HLG/Dolby Vision desktop passthrough, and automatic HDR-to-SDR tone-mapping (`BT.2446a`, `Spline`, `ST.2094-40`, `Hable`).
+- **Modern Formats**: Built-in decoding for JPEG, PNG, WebP, GIF, BMP, TIFF, SVG, **HEIC/HEIF**, **AVIF**, **JPEG XL (`.jxl`)**, **JPEG XR**, Camera RAW (`.cr2`, `.cr3`, `.nef`, `.arw`, `.dng`, etc.), and modern video containers (`.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.wmv`, `.m2ts`).
+- **4K / 300% HiDPI & Modern Settings UI**: DPI-scaled WebView2 Settings UI (`PerMonitorV2`), debounced auto-save with dedicated **Save** & **Close** controls, live background folder/SMB indexing status, hardware-composited Fade-to-Black transitions, and a per-pixel alpha layered 4K HUD (defaulting to plain black filename text with no inverse background).
+- **Opt-In "Idle TV Mode" (Google TV / Immich Kiosk Style)**: Optional ambient TV display mode (off by default) featuring long steady photo intervals, smart screen-fill (top-biased cover when crop is small, or full photo centered over a softly blurred, darkened copy of itself), OLED burn-in pixel shift, and a bottom-corner clock, date, and keyless local weather display (via Open-Meteo).
+- **Fast In-Process Metadata & Lossless EXIF Editing**: Rapid indexing via `MetadataExtractor` + `Magick.NET` and `<2 ms` lossless JPEG `APP1` EXIF orientation & star-rating updates (no external Perl `exiftool.exe` dependency).
 
-Installation
-------------
-If you only want to use the screensaver download the latest executable from [abScreensavers.com](http://www.abscreensavers.com/random-photo-screensaver). 
+## Project Structure
 
-RPS requires .Net 4.7.2 and Internet Explorer 8 (the latest version of IE is recommended though) - You can compile it with a lower version of .NET 4.0 for Windows XP and Vista compatibility.
+- **`RPS 4/` (`RPS5.exe`)**: Core screensaver, WebView2 settings UI (`data/config.html`), SQLite media/metadata index, D3D11 `MpvMediaView`, and per-pixel alpha HUD overlay.
+- **`RPS Launcher/` (`RPSLauncher.exe` / `Random Photo Screensaver.scr`)**: Lightweight single-file `.scr` stub for `C:\Windows\System32`.
+- **`RPS.Tests/`**: Automated xUnit test suite covering config/database migrations, SQL orientation/aspect filters, HDR/libmpv options, lossless EXIF editing, AVIF transcoding, per-pixel alpha HUD rendering, 4K DPI sizing, live disk index snapshots, and sandboxed `libmpv` playback.
+- **`installer/`**: WiX v5 MSI (`Package.wxs`) and Inno Setup EXE (`setup.iss`) definitions.
 
-Compiling from source
----------------------
-The following instruction are how to compile RPS from source in Microsoft Visual Studio C# 2015. The Express Edition can be downloaded for free from: http://www.visualstudio.com/downloads/download-visual-studio-vs
-- Download the source files from https://github.com/marijnkampf/Random-Photo-Screensaver/tree/RPS4
-- Open RPS 4.sln
-- Compile
- 
-History
--------
-- 2005: RPS 1 & 2 written in Delphi
-- 2008: RPS 3 written in Visual Studio C++
-- 2014: RPS 4 written in Visual Studio C#
-    - See http://www.abscreensavers.com/random-photo-screensaver/version-information/ for full list of 4.X releases.
+## Building & Testing Locally
 
-Design rationale
-----------------
-This is the second complete rewrite of RPS in almost 10 years. When I choose for C++ in 2008 I had performance in mind most of all. I however found that there are far more code examples for C# and that the performance between C++ and C# doesn't differ that much for a screensaver application.
+### Prerequisites
+- Windows 10 (19041+) or Windows 11 (x64)
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- Microsoft Edge WebView2 Runtime (preinstalled on Windows 11)
+- 64-bit `libmpv-2.dll` (placed next to `RPS5.exe` or referenced via `RPS_LIBMPV_PATH`)
 
-I'm a [web developer](http://www.exadium.com) by day and software developer at night, basing the display on browser technology should make it easier for 3rd parties to develop plugins for things as transitions and other features. How the photos are shown should be completely customised in the final RPS 4 version.
+### Build & Run Automated Tests
+```powershell
+dotnet restore "RPS 4.sln"
+dotnet build "RPS 4.sln" -c Release
+dotnet test "RPS.Tests/RPS.Tests.csproj" -c Release
+```
 
-Structure
----------
-- Launcher
-- RPS 4
-    - data (%programdata%\Random Photo Screensaver)
-    	- config.html
-    	- monitor.html
-    		- css
-    		- images
-    		- js
-    		- vendor
-    - database (%programdata%\Random Photo Screensaver)
-        - settings.sqlite
-        - store.sqlite
-        - meta.sqlite
-    	Alternative location for personalised settings files is "%localappdata%\Random Photo Screensaver"
+### Isolated Sandbox Testing
+Set `RPS_APPDATA_DIR` and `RPS_LIBMPV_PATH` (or run `.test-env\run-sandbox-config.cmd` / `.test-env\run-sandbox-screensaver.cmd`) to test `RPS5.exe` in a completely isolated environment without modifying `%LOCALAPPDATA%\Random Photo Screensaver`:
+```powershell
+$env:RPS_APPDATA_DIR = "$PWD\.test-env\appdata"
+$env:RPS_LIBMPV_PATH = "$PWD\.test-env\libmpv\libmpv-2.dll"
+& ".\RPS 4\bin\Release\net8.0-windows10.0.19041.0\RPS5.exe" /c
+```
 
-Credits
--------
-See http://www.abscreensavers.com/random-photo-screensaver/configuration/?tab=credits for a full list of credits of software, libraries and other code used in the making of RPS.
+## License
 
-License
--------
-Copyright (C) 2005-2020 Marijn Kampf <marijn (at) abscreensavers (dot) com>
-
-Random Photo Screensaver(tm) is free software (http://www.gnu.org/philosophy/free-sw.html); you can redistribute it and/or modify it under the terms of the GNU General Public License (http://www.gnu.org/licenses/gpl.html) as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version.
-
-The Random Photo Screensaver, abScreensavers.com names and logos are trademarks and may not be used in third party releases without written permission. See [list of trademarks](http://www.abscreensavers.com/random-photo-screensaver/open-source/trademarks). In short, if you release a separate version you have to change the name and logos of your screensaver.
-
-Alternatively, Random Photo Screensaver is also available with a commercial license, which allows it to be used in closed-source projects. Contact me (http://www.abscreensavers.com/contact) for more information.
-
-Random Photo Screensaver is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See http://www.abscreensavers.com for more information.
-
-Random Photo Screensaver 3
---------------------------
-The source for the previous version RPS3 written in Visual Studio C++, can be found at https://github.com/marijnkampf/Random-Photo-Screensaver/tree/RPS3. It will only be updated with bug fixes no new features are added.
+Copyright (C) 2005-2026 Marijn Kampf & Contributors.
+Distributed under the [GNU General Public License v3.0](License.txt).

@@ -1,11 +1,39 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using RPS.Configuration;
 
 namespace RPS.Database
 {
     public static class FilterSqlBuilder
     {
+        /// <summary>
+        /// The single source of truth for which media is eligible right now: orientation filter, custom SQL filter and,
+        /// in Idle TV mode, an images-only restriction. Returns null when everything is eligible.
+        /// </summary>
+        public static string BuildEffectiveFilter(AppConfig config, int monitorWidth, int monitorHeight)
+        {
+            string orientationClause = BuildOrientationClause(
+                config.GetString("orientationFilter", "all"),
+                config.GetDouble("minAspectRatio", 0),
+                config.GetDouble("maxAspectRatio", 0),
+                monitorWidth,
+                monitorHeight);
+
+            string mediaTypeClause = config.GetBool("idleTvMode") && !config.GetBool("idleTvIncludeVideos")
+                ? BuildImagesOnlyClause()
+                : null;
+
+            string baseClause = string.IsNullOrWhiteSpace(orientationClause)
+                ? mediaTypeClause
+                : (string.IsNullOrWhiteSpace(mediaTypeClause) ? orientationClause : $"({orientationClause}) AND {mediaTypeClause}");
+
+            return CombineWhereClauses(baseClause, config.GetBool("useFilter"), config.GetString("filter"));
+        }
+
+        /// <summary>Excludes videos. Files whose metadata has not been indexed yet (NULL media_type) are treated as images.</summary>
+        public static string BuildImagesOnlyClause() => "(COALESCE(media_type, 'image') <> 'video')";
+
         public static string BuildOrientationClause(
             string orientationFilter,
             double minAspectRatio = 0,

@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using RPS.Database;
+using RPS.IdleTv;
 using RPS.Media;
 
 namespace RPS
@@ -20,6 +21,17 @@ namespace RPS
 
         private readonly Screensaver screensaver;
         private readonly Dictionary<string, string> _trackChanges = new(StringComparer.OrdinalIgnoreCase);
+        private readonly System.Windows.Forms.Timer _autoSaveTimer;
+        private readonly System.Windows.Forms.Timer _rescanTimer;
+        private bool _hasUnsavedChanges;
+        private bool _pendingHiddenPurge;
+        private string _lastSavedAt = string.Empty;
+        private static readonly HashSet<string> WatchedKeysSet = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "folders", "excludedSubfolders", "excludeAllSubfolders",
+            "ignoreHiddenFiles", "ignoreHiddenFolders",
+            "imageExtensions", "videoExtensions", "rawExtensions", "rawUseConverter"
+        };
         private static readonly string[] WatchedKeys =
         {
             "folders", "excludedSubfolders", "excludeAllSubfolders",
@@ -31,26 +43,149 @@ namespace RPS
         {
             this.screensaver = screensaver;
             InitializeComponent();
+
+            _autoSaveTimer = new System.Windows.Forms.Timer { Interval = 300 };
+            _autoSaveTimer.Tick += (_, _) => FlushPendingSave();
+
+            _rescanTimer = new System.Windows.Forms.Timer { Interval = 650 };
+            _rescanTimer.Tick += (_, _) => TriggerConfigBackgroundRescan();
+
+            FormClosed += (_, _) =>
+            {
+                _autoSaveTimer.Dispose();
+                _rescanTimer.Dispose();
+            };
+
+            Load += (_, _) => ClampWindowToScreen();
             ClampWindowToScreen();
             _ = InitializeWebViewAsync();
+        }
+
+        private void ScheduleAutoSave()
+        {
+            _hasUnsavedChanges = true;
+            _autoSaveTimer.Stop();
+            _autoSaveTimer.Start();
+        }
+
+        public void FlushPendingSave(bool forceWrite = false)
+        {
+            _autoSaveTimer.Stop();
+            if (!_hasUnsavedChanges && !forceWrite) return;
+            _hasUnsavedChanges = false;
+            screensaver.SaveConfig();
+            _lastSavedAt = DateTime.Now.ToString("HH:mm:ss");
+        }
+
+        private void ScheduleConfigRescan(bool hiddenPolicyChanged = false)
+        {
+            if (screensaver.action != Screensaver.Actions.Config) return;
+            if (hiddenPolicyChanged) _pendingHiddenPurge = true;
+            _rescanTimer.Stop();
+            _rescanTimer.Start();
+        }
+
+        private void TriggerConfigBackgroundRescan()
+        {
+            _rescanTimer.Stop();
+            if (screensaver.action != Screensaver.Actions.Config || IsDisposed) return;
+            if (Screensaver.IsScreensaverPlaybackRunning()) return;
+
+            bool hadFileNodes = screensaver.fileNodes != null;
+            screensaver.EnsureConfigIndexerStarted();
+            if (screensaver.fileNodes == null) return;
+
+            if (_pendingHiddenPurge)
+            {
+                _pendingHiddenPurge = false;
+                screensaver.fileNodes.purgeMediaDatabase();
+            }
+
+            if (hadFileNodes)
+            {
+                screensaver.fileNodes.restartBackgroundWorkerImageFolder();
+            }
+        }
+
+        private MediaIndexSnapshot ReadCurrentIndexSnapshot(bool throwOnInvalidFilterSql = false)
+        {
+            bool playbackRunning = Screensaver.IsScreensaverPlaybackRunning();
+            if (screensaver.fileNodes != null && !playbackRunning)
+            {
+                if (throwOnInvalidFilterSql)
+                {
+                    screensaver.fileNodes.ApplyEffectiveFilter();
+                }
+                int total = Math.Max(0, screensaver.fileNodes.fileDatabase.nrImagesInDB());
+                int filtered = Math.Max(0, screensaver.fileNodes.fileDatabase.nrImagesFilter());
+                return new MediaIndexSnapshot
+                {
+                    TotalCount = total,
+                    FilterCount = filtered,
+                    PendingMetadataCount = screensaver.fileNodes.IsIndexing ? screensaver.fileNodes.PendingMetadataCount : 0,
+                    IsIndexing = screensaver.fileNodes.IsIndexing
+                };
+            }
+
+            int monW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
+            int monH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
+            var disk = FileDatabase.QueryDiskIndexSnapshot(
+                screensaver.appConfig,
+                monW,
+                monH,
+                throwOnInvalidFilterSql: throwOnInvalidFilterSql);
+
+            return new MediaIndexSnapshot
+            {
+                TotalCount = disk.TotalCount,
+                FilterCount = disk.FilterCount,
+                PendingMetadataCount = disk.PendingMetadataCount,
+                IsIndexing = playbackRunning && disk.PendingMetadataCount > 0
+            };
+        }
+
+        public static Rectangle CalculateWindowBounds(Rectangle workingArea, int deviceDpi)
+        {
+            double dpiScale = Math.Max(1.0, (deviceDpi > 0 ? deviceDpi : 96) / 96.0);
+            int targetW = (int)Math.Round(1260 * dpiScale);
+            int targetH = (int)Math.Round(900 * dpiScale);
+
+            int maxW = Math.Max(320, (int)Math.Round(workingArea.Width * 0.94));
+            int maxH = Math.Max(240, (int)Math.Round(workingArea.Height * 0.92));
+
+            int minW = Math.Min(maxW, (int)Math.Round(760 * dpiScale));
+            int minH = Math.Min(maxH, (int)Math.Round(560 * dpiScale));
+
+            int w = Math.Clamp(targetW, minW, maxW);
+            int h = Math.Clamp(targetH, minH, maxH);
+
+            int x = workingArea.Left + Math.Max(0, (workingArea.Width - w) / 2);
+            int y = workingArea.Top + Math.Max(0, (workingArea.Height - h) / 2);
+            return new Rectangle(x, y, w, h);
         }
 
         private void ClampWindowToScreen()
         {
             var area = Screen.FromControl(this).WorkingArea;
-            int w = Math.Min(1220, (int)(area.Width * 0.85));
-            int h = Math.Min(860, (int)(area.Height * 0.88));
-            Size = new Size(Math.Max(760, w), Math.Max(560, h));
+            var bounds = CalculateWindowBounds(area, DeviceDpi);
+            double dpiScale = Math.Max(1.0, (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0);
+            MinimumSize = new Size(
+                Math.Min(bounds.Width, (int)Math.Round(760 * dpiScale)),
+                Math.Min(bounds.Height, (int)Math.Round(560 * dpiScale)));
+            Bounds = bounds;
         }
 
         private async Task InitializeWebViewAsync()
         {
             try
             {
+                StartupProfiler.Mark("Config: InitializeWebViewAsync start");
                 string userDataDir = Path.Combine(Constants.getLocalAppDataFolder(), "WebView2");
                 Directory.CreateDirectory(userDataDir);
                 var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+                StartupProfiler.Mark("Config: CoreWebView2Environment.CreateAsync done");
                 await webView.EnsureCoreWebView2Async(env);
+                StartupProfiler.Mark("Config: EnsureCoreWebView2Async done");
 
                 string dataDir = Path.GetDirectoryName(Constants.getDataFolder(Constants.ConfigHtmlFile))
                     ?? Path.Combine(AppContext.BaseDirectory, Constants.DataFolder);
@@ -65,6 +200,7 @@ namespace RPS
                 webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
                 ApplyUiScale(screensaver.appConfig.GetInt("uiScalePercent", 0));
                 webView.Source = new Uri("https://app.rps/config.html");
+                StartupProfiler.Mark("Config: WebView2 Source set");
             }
             catch (Exception ex)
             {
@@ -101,6 +237,7 @@ namespace RPS
                 object result = action switch
                 {
                     "init" => GetInitialPayload(),
+                    "getIndexStatus" => GetIndexStatusPayload(),
                     "setSetting" => HandleSetSetting(payload),
                     "addFolder" => HandleAddFolder(),
                     "browseFile" => HandleBrowseFile(payload),
@@ -111,9 +248,12 @@ namespace RPS
                     "openExternal" => new { ok = Utils.LaunchExternal(payload.GetProperty("url").GetString()) },
                     "openAppData" => new { ok = OpenAppData() },
                     "checkUpdates" => await CheckGitHubUpdatesAsync(),
+                    "idleTvWeatherPreview" => await HandleIdleTvWeatherPreviewAsync(),
                     "setAsDefaultScreensaver" => HandleSetAsDefaultScreensaver(),
                     "testScreensaver" => HandleTestScreensaver(),
-                    "saveAndClose" => HandleSaveAndClose(),
+                    "saveSettings" => HandleSaveSettings(),
+                    "closeWindow" => HandleCloseWindow(),
+                    "saveAndClose" => HandleCloseWindow(),
                     _ => new { error = $"Unknown action: {action}" }
                 };
 
@@ -134,18 +274,45 @@ namespace RPS
 
         private object GetInitialPayload()
         {
-            int total = screensaver.fileNodes?.fileDatabase.nrImagesInDB() ?? 0;
-            int filtered = screensaver.fileNodes?.fileDatabase.nrImagesFilter() ?? 0;
+            StartupProfiler.Mark("Config: RPC init start");
+            var snap = ReadCurrentIndexSnapshot();
+            var monitors = DisplayColorInspector.GetAllMonitorColorInfo();
+            StartupProfiler.Mark("Config: RPC init done");
+
+            if (screensaver.action == Screensaver.Actions.Config && !IsDisposed)
+            {
+                BeginInvoke(() => screensaver.EnsureConfigIndexerStarted());
+            }
 
             return new
             {
                 version = Constants.getNiceVersion(),
                 readOnly = screensaver.readOnly,
                 screenCount = Screen.AllScreens.Length,
-                monitors = DisplayColorInspector.GetAllMonitorColorInfo(),
+                monitors,
                 config = screensaver.appConfig.All,
-                totalCount = total,
-                filterCount = filtered
+                totalCount = snap.TotalCount,
+                filterCount = snap.FilterCount,
+                pendingMetadataCount = snap.PendingMetadataCount,
+                isIndexing = snap.IsIndexing,
+                hasUnsavedChanges = _hasUnsavedChanges,
+                savedAt = _lastSavedAt
+            };
+        }
+
+        private object GetIndexStatusPayload()
+        {
+            var snap = ReadCurrentIndexSnapshot();
+            return new
+            {
+                ok = true,
+                totalCount = snap.TotalCount,
+                filterCount = snap.FilterCount,
+                pendingMetadataCount = snap.PendingMetadataCount,
+                isIndexing = snap.IsIndexing,
+                playbackRunning = Screensaver.IsScreensaverPlaybackRunning(),
+                hasUnsavedChanges = _hasUnsavedChanges,
+                savedAt = _lastSavedAt
             };
         }
 
@@ -154,7 +321,9 @@ namespace RPS
             string key = payload.GetProperty("key").GetString();
             string value = payload.TryGetProperty("value", out var v) ? (v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString()) : string.Empty;
 
+            string prevValue = screensaver.appConfig.GetString(key);
             screensaver.appConfig.Set(key, value);
+            ScheduleAutoSave();
 
             if (string.Equals(key, "uiScalePercent", StringComparison.OrdinalIgnoreCase))
             {
@@ -162,7 +331,8 @@ namespace RPS
             }
             else if (string.Equals(key, "hdrMode", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(key, "hdrToneMapping", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(key, "sdrWhiteNits", StringComparison.OrdinalIgnoreCase))
+                     string.Equals(key, "sdrWhiteNits", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(key, "filenameOverlayStyle", StringComparison.OrdinalIgnoreCase))
             {
                 if (screensaver.monitors != null)
                 {
@@ -176,11 +346,86 @@ namespace RPS
                 screensaver.fileNodes?.ApplyEffectiveFilter();
             }
 
+            if (key.StartsWith("idleTv", StringComparison.OrdinalIgnoreCase) && !string.Equals(prevValue, value, StringComparison.Ordinal))
+            {
+                ApplyIdleTvSettingChange(key);
+            }
+
+            if (WatchedKeysSet.Contains(key) && !string.Equals(prevValue, value, StringComparison.Ordinal))
+            {
+                bool hiddenChanged =
+                    string.Equals(key, "ignoreHiddenFiles", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(key, "ignoreHiddenFolders", StringComparison.OrdinalIgnoreCase);
+                ScheduleConfigRescan(hiddenChanged);
+            }
+
+            var snap = ReadCurrentIndexSnapshot();
             return new
             {
                 ok = true,
-                totalCount = screensaver.fileNodes?.fileDatabase.nrImagesInDB() ?? 0,
-                filterCount = screensaver.fileNodes?.fileDatabase.nrImagesFilter() ?? 0
+                totalCount = snap.TotalCount,
+                filterCount = snap.FilterCount,
+                pendingMetadataCount = snap.PendingMetadataCount,
+                isIndexing = snap.IsIndexing,
+                hasUnsavedChanges = _hasUnsavedChanges,
+                savedAt = _lastSavedAt
+            };
+        }
+
+        private void ApplyIdleTvSettingChange(string key)
+        {
+            // Eligible-media filter depends on these two keys (Idle TV defaults to photos only).
+            if (string.Equals(key, "idleTvMode", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "idleTvIncludeVideos", StringComparison.OrdinalIgnoreCase))
+            {
+                screensaver.fileNodes?.ApplyEffectiveFilter();
+            }
+
+            // Resolved-location cache is keyed on the query text, so editing the location simply triggers a re-resolve.
+            screensaver.EnsureIdleTvServices();
+            if (string.Equals(key, "idleTvLocationQuery", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "idleTvShowWeather", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "idleTvMode", StringComparison.OrdinalIgnoreCase))
+            {
+                screensaver.RefreshIdleTvWeather();
+            }
+
+            if (screensaver.monitors != null)
+            {
+                bool relayout =
+                    string.Equals(key, "idleTvMode", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(key, "idleTvFillMode", StringComparison.OrdinalIgnoreCase);
+                bool retimer =
+                    relayout ||
+                    string.Equals(key, "idleTvIntervalSeconds", StringComparison.OrdinalIgnoreCase);
+
+                foreach (var m in screensaver.monitors)
+                {
+                    if (m == null) continue;
+                    m.defaultShowHide();
+                    if (retimer) m.setTimerInterval();
+                    if (relayout) m.showImage(false);
+                }
+            }
+        }
+
+        private async Task<object> HandleIdleTvWeatherPreviewAsync()
+        {
+            // Uses the settings as currently entered (they are applied to appConfig on every change).
+            var service = new IdleTvWeatherService(screensaver.appConfig);
+            var result = await service.RefreshAsync();
+            ScheduleAutoSave(); // persists the resolved latitude/longitude so the screensaver does not have to geocode again
+
+            if (!result.Ok)
+                return new { ok = false, error = result.Error };
+
+            var (_, description) = OpenMeteoClient.Describe(result.Snapshot.WeatherCode);
+            return new
+            {
+                ok = true,
+                label = result.LocationLabel,
+                temperature = OpenMeteoClient.FormatTemperature(result.Snapshot.TemperatureC, screensaver.appConfig.GetString("idleTvTempUnit", "auto")),
+                description
             };
         }
 
@@ -200,9 +445,19 @@ namespace RPS
                 {
                     list.Add(dialog.SelectedPath);
                     screensaver.appConfig.Set("folders", string.Join(Environment.NewLine, list));
+                    FlushPendingSave(forceWrite: true);
+                    ScheduleConfigRescan();
                 }
             }
-            return new { folders = screensaver.appConfig.GetString("folders") };
+            var snap = ReadCurrentIndexSnapshot();
+            return new
+            {
+                folders = screensaver.appConfig.GetString("folders"),
+                totalCount = snap.TotalCount,
+                filterCount = snap.FilterCount,
+                isIndexing = snap.IsIndexing,
+                savedAt = _lastSavedAt
+            };
         }
 
         private object HandleBrowseFile(JsonElement payload)
@@ -277,18 +532,23 @@ namespace RPS
 
             try
             {
-                screensaver.fileNodes?.ApplyEffectiveFilter();
+                var snap = ReadCurrentIndexSnapshot(throwOnInvalidFilterSql: true);
+                FlushPendingSave(forceWrite: true);
                 return new
                 {
                     ok = true,
-                    totalCount = screensaver.fileNodes?.fileDatabase.nrImagesInDB() ?? 0,
-                    filterCount = screensaver.fileNodes?.fileDatabase.nrImagesFilter() ?? 0
+                    totalCount = snap.TotalCount,
+                    filterCount = snap.FilterCount,
+                    pendingMetadataCount = snap.PendingMetadataCount,
+                    isIndexing = snap.IsIndexing,
+                    savedAt = _lastSavedAt
                 };
             }
             catch (Exception ex)
             {
                 screensaver.appConfig.Set("useFilter", "false");
                 screensaver.fileNodes?.ApplyEffectiveFilter();
+                FlushPendingSave(forceWrite: true);
                 return new { ok = false, error = ex.Message };
             }
         }
@@ -328,7 +588,7 @@ namespace RPS
 
         private object HandleSetAsDefaultScreensaver()
         {
-            screensaver.SaveConfig();
+            FlushPendingSave(forceWrite: true);
             string sysScr = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Random Photo Screensaver.scr");
             string localScr = Path.Combine(AppContext.BaseDirectory, "Random Photo Screensaver.scr");
             string target = File.Exists(sysScr) ? sysScr : (File.Exists(localScr) ? localScr : Environment.ProcessPath);
@@ -337,23 +597,42 @@ namespace RPS
                 return new { ok = false, error = "Screensaver executable not found." };
 
             Screensaver.SetAsCurrentScreensaver(target);
-            return new { ok = true, path = target };
+            return new { ok = true, path = target, savedAt = _lastSavedAt };
         }
 
         private object HandleTestScreensaver()
         {
-            screensaver.SaveConfig();
+            _rescanTimer.Stop();
+            FlushPendingSave(forceWrite: true);
+            screensaver.ReleaseConfigIndexer();
+
             string exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
                 return new { ok = false, error = "RPS5.exe not found." };
 
             Process.Start(new ProcessStartInfo(exe, "/s") { UseShellExecute = true });
-            return new { ok = true };
+            return new { ok = true, savedAt = _lastSavedAt };
         }
 
-        private object HandleSaveAndClose()
+        private object HandleSaveSettings()
         {
-            screensaver.SaveConfig();
+            FlushPendingSave(forceWrite: true);
+            var snap = ReadCurrentIndexSnapshot();
+            return new
+            {
+                ok = true,
+                savedAt = _lastSavedAt,
+                hasUnsavedChanges = false,
+                totalCount = snap.TotalCount,
+                filterCount = snap.FilterCount,
+                isIndexing = snap.IsIndexing
+            };
+        }
+
+        private object HandleCloseWindow()
+        {
+            _rescanTimer.Stop();
+            FlushPendingSave(forceWrite: true);
             BeginInvoke(() =>
             {
                 if (screensaver.action == Screensaver.Actions.Config)
@@ -365,11 +644,13 @@ namespace RPS
                     Hide();
                 }
             });
-            return new { ok = true };
+            return new { ok = true, savedAt = _lastSavedAt };
         }
 
         public void Config_FormClosing(object sender, FormClosingEventArgs e)
         {
+            _rescanTimer.Stop();
+            FlushPendingSave();
             if (screensaver.action == Screensaver.Actions.Config)
             {
                 screensaver.OnExit();

@@ -11,4 +11,5 @@
 /RPS.Tests/obj/
 /installer/out/
 /publish/
+/.test-env/
 /RPS 4/data/css/custom.monitor.css

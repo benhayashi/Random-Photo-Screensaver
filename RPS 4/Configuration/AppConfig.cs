@@ -35,6 +35,7 @@ namespace RPS.Configuration
         };
 
         private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _envOverrides = new(StringComparer.OrdinalIgnoreCase);
 
         public AppConfig()
         {
@@ -59,11 +60,15 @@ namespace RPS.Configuration
 
         public void ApplyDefaults()
         {
-            string defaultFolders = string.Join(Environment.NewLine, new[]
+            string defaultFolders = Environment.GetEnvironmentVariable("RPS_DEFAULT_FOLDERS");
+            if (string.IsNullOrWhiteSpace(defaultFolders))
             {
-                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)
-            }.Where(p => !string.IsNullOrWhiteSpace(p)));
+                defaultFolders = string.Join(Environment.NewLine, new[]
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)
+                }.Where(p => !string.IsNullOrWhiteSpace(p)));
+            }
 
             string defaultRawCache = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -148,9 +153,24 @@ namespace RPS.Configuration
             _values["wallpaperSourceFilterSQL"] = string.Empty;
             _values["wallpaperLastChange"] = DateTime.MinValue.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-            // Metadata
+            // Metadata & HUD
+            _values["filenameOverlayStyle"] = "white_shadow"; // white_shadow | white_plain | black_plain | frosted_dark | frosted_light
+
+            // Idle TV mode (OFF by default; opt-in ambient photo display with clock + weather)
+            _values["idleTvMode"] = "false";
+            _values["idleTvIntervalSeconds"] = "120";
+            _values["idleTvFillMode"] = "smart"; // smart | blur | cover | contain
+            _values["idleTvIncludeVideos"] = "false";
+            _values["idleTvFadeMs"] = "1800";
+            _values["idleTvShowClock"] = "true";
+            _values["idleTvClockFormat"] = "auto"; // auto | 12 | 24
+            _values["idleTvShowDate"] = "true";
+            _values["idleTvCorner"] = "bottom_right"; // bottom_right | bottom_left
+            _values["idleTvScrim"] = "true";
+            _values["idleTvShowWeather"] = "true";
+            _values["idleTvLocationQuery"] = string.Empty; // city name or "lat,lon"; empty = approximate location from IP
+            _values["idleTvTempUnit"] = "auto"; // auto | c | f
             _values["quickMetadata"] = "<#{ExposureTime} | #><#{FNumber} | #><#{ISO} | #><#{FocalLength}#>";
-            _values["exifTool"] = @".\vendor\exiftool.exe";
             _values["saveExifOnRotation"] = "true";
             _values["backupExifOnRotation"] = "true";
             _values["saveExifRating"] = "true";
@@ -221,20 +241,45 @@ namespace RPS.Configuration
 
         public IReadOnlyDictionary<string, string> All => _values;
 
-        public bool ContainsKey(string key) => _values.ContainsKey(key);
+        /// <summary>
+        /// Applies ephemeral <c>RPS_SETTINGS_OVERRIDE</c> ("key=value;key2=value2") on top of loaded settings for reads,
+        /// without mutating <see cref="All"/> so temporary test overrides are never written back to settings.sqlite on exit.
+        /// </summary>
+        public void ApplyEnvironmentOverrides()
+        {
+            _envOverrides.Clear();
+            string raw = Environment.GetEnvironmentVariable("RPS_SETTINGS_OVERRIDE");
+            if (string.IsNullOrWhiteSpace(raw)) return;
+
+            foreach (string pair in raw.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = pair.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = pair.Substring(0, eq).Trim();
+                if (key.Length == 0) continue;
+                _envOverrides[key] = pair.Substring(eq + 1).Trim();
+            }
+        }
+
+        public bool ContainsKey(string key) => _envOverrides.ContainsKey(key) || _values.ContainsKey(key);
 
         public string GetString(string key, string fallback = "")
-            => _values.TryGetValue(key, out var val) && val != null ? val : fallback;
+        {
+            if (_envOverrides.TryGetValue(key, out var ov) && ov != null) return ov;
+            return _values.TryGetValue(key, out var val) && val != null ? val : fallback;
+        }
 
         public void Set(string key, object value)
         {
             if (string.IsNullOrEmpty(key)) return;
+            _envOverrides.Remove(key);
             _values[key] = value?.ToString() ?? string.Empty;
         }
 
         public bool GetBool(string key, bool fallback = false)
         {
-            if (!_values.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw))
+            string raw = GetString(key, null);
+            if (string.IsNullOrWhiteSpace(raw))
                 return fallback;
 
             return raw.Trim().ToLowerInvariant() switch
@@ -247,7 +292,8 @@ namespace RPS.Configuration
 
         public int GetInt(string key, int fallback = 0)
         {
-            if (_values.TryGetValue(key, out var raw) &&
+            string raw = GetString(key, null);
+            if (!string.IsNullOrEmpty(raw) &&
                 int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
                 return parsed;
             return fallback;
@@ -255,7 +301,8 @@ namespace RPS.Configuration
 
         public double GetDouble(string key, double fallback = 0.0)
         {
-            if (_values.TryGetValue(key, out var raw) &&
+            string raw = GetString(key, null);
+            if (!string.IsNullOrEmpty(raw) &&
                 double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
                 return parsed;
             return fallback;

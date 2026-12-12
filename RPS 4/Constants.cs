@@ -13,19 +13,15 @@ namespace RPS
         public const string DataFolder = "data";
         public const string RawCacheFolder = "rawCache." + AppSettings.Abbr;
         public const string MediaCacheFolder = "MediaCache";
-        public const string devDataFolder = "../../data";
         public const string ConfigHtmlFile = "config.html";
-        public const string MonitorHtmlFile = "monitor.html";
-        public const string EffectsJsonFile = "js/effects.json";
 
         public const int reloadFilters = 500;
         public const string DbFileName = "store.sqlite";
         public const string MetadataFileName = "meta.sqlite";
         public const string PersistantConfigFileName = "settings.sqlite";
         public const string WallpaperFileName = AppSettings.Abbr + "background.bmp";
-
-        public const string ExifToolMetadataOptions = "\n-All\n-Orientation#";
         public const string DownloadFolder = "downloads";
+        public const string AppDataOverrideEnvVar = "RPS_APPDATA_DIR";
 
         public const string NoImagesFound = "No images or videos found in folder(s) or filter didn't return any results.";
         public const string CloseOtherVersions = "(" + AppSettings.Abbr + " is read only - close all instances of " + AppSettings.Abbr + " and restart)";
@@ -124,6 +120,12 @@ namespace RPS
 
         public static string getLocalAppDataFolder()
         {
+            string overrideDir = Environment.GetEnvironmentVariable(AppDataOverrideEnvVar);
+            if (!string.IsNullOrWhiteSpace(overrideDir))
+            {
+                return Path.GetFullPath(overrideDir);
+            }
+
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 AppSettings.Name
@@ -132,6 +134,12 @@ namespace RPS
 
         public static string getProgramDataFolder()
         {
+            string overrideDir = Environment.GetEnvironmentVariable(AppDataOverrideEnvVar);
+            if (!string.IsNullOrWhiteSpace(overrideDir))
+            {
+                return Path.GetFullPath(overrideDir);
+            }
+
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 AppSettings.Name

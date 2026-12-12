@@ -1,100 +1,144 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Diagnostics;
 
-namespace RPS {
-    public class MetadataTemplate {
-  //      string rxGroups = "<#[^#]*#>";
-//        string rxTags = "{[^}]*}"
+namespace RPS
+{
+    public class MetadataTemplate
+    {
         public string template { get; set; }
         public Dictionary<string, string> metadata;
+        private Dictionary<string, string> _normalizedMetadata;
 
-        public MetadataTemplate(string metadata):this(metadata, "") { }
+        public MetadataTemplate(string metadata) : this(metadata, "") { }
 
-        public MetadataTemplate(string metadata, string template) {
+        public MetadataTemplate(string metadata, string template)
+        {
             this.template = template;
-            this.parseMetadata(metadata);
+            parseMetadata(metadata);
         }
 
-        public void parseMetadata(string metaString) {
-            this.metadata = new Dictionary<string, string>();
+        private static string NormalizeKey(string rawKey)
+        {
+            if (string.IsNullOrEmpty(rawKey)) return string.Empty;
+            var sb = new StringBuilder(rawKey.Length);
+            foreach (char c in rawKey)
+            {
+                if (char.IsLetterOrDigit(c))
+                    sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
 
-            if (metaString != null) foreach (string s in metaString.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries)) {
-                string[] kv = s.Split('\t');
-                if (kv.Length == 2) {
-                    string key = kv[0].ToLower();
-                    while (this.metadata.ContainsKey(key)) {
-                        key += "#";
+        public void parseMetadata(string metaString)
+        {
+            metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            _normalizedMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (metaString != null)
+            {
+                foreach (string s in metaString.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] kv = s.Split('\t');
+                    if (kv.Length == 2)
+                    {
+                        string key = kv[0].Trim().ToLowerInvariant();
+                        string val = kv[1].Trim();
+                        while (metadata.ContainsKey(key))
+                        {
+                            key += "#";
+                        }
+                        metadata[key] = val;
+
+                        string norm = NormalizeKey(kv[0]);
+                        if (norm.Length > 0 && !_normalizedMetadata.ContainsKey(norm))
+                        {
+                            _normalizedMetadata[norm] = val;
+                        }
                     }
-                    this.metadata[key] = kv[1];
+                }
+            }
+
+            // Map MetadataExtractor tag names to common ExifTool-style template placeholders
+            RegisterAlias("iso", "isospeedratings", "isospeed", "photographicsensitivity");
+            RegisterAlias("fnumber", "aperturevalue", "aperture");
+            RegisterAlias("exposuretime", "shutterspeedvalue", "shutterspeed");
+            RegisterAlias("focallength", "focallengthin35mmformat");
+            RegisterAlias("datetimeoriginal", "datecreated", "createdate");
+        }
+
+        private void RegisterAlias(string target, params string[] sources)
+        {
+            if (_normalizedMetadata.ContainsKey(target)) return;
+            foreach (string src in sources)
+            {
+                if (_normalizedMetadata.TryGetValue(src, out string val) && !string.IsNullOrWhiteSpace(val))
+                {
+                    _normalizedMetadata[target] = val;
+                    return;
                 }
             }
         }
 
-        public Dictionary<string, string> filter(string keyFilter) {
-            Dictionary<string, string> md = new Dictionary<string, string>();
-            return md;
-        }
+        public Dictionary<string, string> filter(string keyFilter) => new Dictionary<string, string>();
 
-        public string getAsString() {
-            string r = "";
-            foreach (KeyValuePair<string, string> entry in this.metadata) {
-                r += entry.Key + "\t" + entry.Value + Environment.NewLine;
+        public string getAsString()
+        {
+            var sb = new StringBuilder();
+            foreach (KeyValuePair<string, string> entry in metadata)
+            {
+                sb.Append(entry.Key).Append('\t').AppendLine(entry.Value);
             }
-            return r;
+            return sb.ToString();
         }
 
-        public string fillTemplate() {
-            return this.fillTemplate(null);
-        }
+        public string fillTemplate() => fillTemplate(null);
 
-        public string fillTemplate(string template) {
-            string output = "";
+        public string fillTemplate(string template)
+        {
             if (template != null) this.template = template;
-            //Debug.WriteLine(this.template);
-            if (this.metadata.Count > 0) {
-                int pos = 0;
-                Regex rxGroups = new Regex("<#[^#]*#>", RegexOptions.Compiled);
-                Regex rxTags = new Regex("{[^}]*}", RegexOptions.Compiled);
+            if (string.IsNullOrEmpty(this.template) || metadata.Count == 0)
+                return string.Empty;
 
-                MatchCollection groupMatches = rxGroups.Matches(this.template);
-                foreach (Match groupMatch in groupMatches) {
-                    string tagCode = "";
-                    string metaKey = "";
+            var output = new StringBuilder();
+            int pos = 0;
+            var rxGroups = new Regex("<#[^#]*#>", RegexOptions.Compiled);
+            var rxTags = new Regex("{[^}]*}", RegexOptions.Compiled);
 
-                    output += this.template.Substring(pos, groupMatch.Index - pos);
+            foreach (Match groupMatch in rxGroups.Matches(this.template))
+            {
+                var tagCode = new StringBuilder();
+                string metaKey = "";
 
-                    MatchCollection tagMatches = rxTags.Matches(groupMatch.Value);
-                    // Start at position 2 to strip <#
-                    int tagPos = 2;
-                    foreach (Match tagMatch in tagMatches) {
-                        //String tMatch = tagMatch.Value.Replace(" ", "");
-                        tagCode += groupMatch.Value.Substring(tagPos, tagMatch.Index - tagPos);
-                        metaKey = tagMatch.Value.ToLower();
-                        tagCode += metaKey;
-                        metaKey = metaKey.Trim(new char[] { '{', '}' });
-                        //Debug.WriteLine(tagMatch.Value);
-                        //tagCode += metaKey;
-                        tagPos = tagMatch.Index + tagMatch.Length;
-                    }
-                    tagCode += groupMatch.Value.Substring(tagPos, groupMatch.Value.Length - tagPos - 2);
+                output.Append(this.template, pos, groupMatch.Index - pos);
 
-                    // Get keys, 
-                    // perform match on keys
-                    // loop 
-                    String metaKeyWithoutSpaces = metaKey.Replace(" ", ""); // Ignore spaces as they where allowed in RPS 4 beta and RC
-                    if (this.metadata.ContainsKey(metaKeyWithoutSpaces)) {
-                        output += tagCode.Replace("{" + metaKey + "}", this.metadata[metaKeyWithoutSpaces]);
-                    }
-                    pos = groupMatch.Index + groupMatch.Length;
+                int tagPos = 2;
+                foreach (Match tagMatch in rxTags.Matches(groupMatch.Value))
+                {
+                    tagCode.Append(groupMatch.Value, tagPos, tagMatch.Index - tagPos);
+                    metaKey = tagMatch.Value.ToLowerInvariant();
+                    tagCode.Append(metaKey);
+                    metaKey = metaKey.Trim('{', '}');
+                    tagPos = tagMatch.Index + tagMatch.Length;
                 }
-                output += this.template.Substring(pos);
-            }
-            return output;
-        }
+                tagCode.Append(groupMatch.Value, tagPos, groupMatch.Value.Length - tagPos - 2);
 
+                string normKey = NormalizeKey(metaKey);
+                if (metadata.TryGetValue(metaKey, out string val) ||
+                    _normalizedMetadata.TryGetValue(normKey, out val))
+                {
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        output.Append(tagCode.ToString().Replace("{" + metaKey + "}", val));
+                    }
+                }
+                pos = groupMatch.Index + groupMatch.Length;
+            }
+            output.Append(this.template, pos, this.template.Length - pos);
+
+            // Clean up any trailing separator (e.g. "1/250 sec | f/2.8 | " if FocalLength was absent)
+            return Regex.Replace(output.ToString(), @"\s*\|\s*$", string.Empty).Trim();
+        }
     }
 }

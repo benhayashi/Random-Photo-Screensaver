@@ -26,15 +26,62 @@
   }
 
   let currentConfig = {};
+  let pollTimer = null;
+
+  function updateSaveBadge(res, explicitState) {
+    const el = document.getElementById("saveStatusBadge");
+    if (!el) return;
+    if (explicitState === "saving") {
+      el.textContent = "Saving changes…";
+      el.classList.remove("saved");
+      return;
+    }
+    if (res && res.hasUnsavedChanges) {
+      el.textContent = "Saving changes…";
+      el.classList.remove("saved");
+    } else if (res && res.savedAt) {
+      el.textContent = `✓ Saved at ${res.savedAt} (auto-save on)`;
+      el.classList.add("saved");
+    } else {
+      el.textContent = "✓ Auto-save active";
+      el.classList.remove("saved");
+    }
+  }
 
   function updateMatchBadge(res) {
     if (!res) return;
     const total = res.totalCount ?? 0;
     const filtered = res.filterCount ?? 0;
+    const pendingMeta = res.pendingMetadataCount ?? 0;
+    const indexing = Boolean(res.isIndexing);
+
     const badge = document.getElementById("filterMatchBadge");
-    if (badge) badge.textContent = `Matching: ${filtered.toLocaleString()} of ${total.toLocaleString()}`;
+    if (badge) {
+      badge.textContent = `Matching: ${filtered.toLocaleString()} of ${total.toLocaleString()}`;
+    }
+
     const pill = document.getElementById("dbStatusBadge");
-    if (pill) pill.textContent = `${filtered.toLocaleString()} / ${total.toLocaleString()} media ready`;
+    if (pill) {
+      pill.classList.toggle("indexing", indexing);
+      if (indexing && total === 0) {
+        pill.textContent = "Indexing folders…";
+      } else if (indexing && pendingMeta > 0) {
+        pill.textContent = `Indexing… ${filtered.toLocaleString()} / ${total.toLocaleString()} (${pendingMeta.toLocaleString()} meta left)`;
+      } else if (indexing) {
+        pill.textContent = `Scanning… ${filtered.toLocaleString()} / ${total.toLocaleString()} media`;
+      } else {
+        pill.textContent = `${filtered.toLocaleString()} / ${total.toLocaleString()} media ready`;
+      }
+    }
+  }
+
+  async function refreshIndexStatus() {
+    if (document.hidden) return;
+    const res = await rpc("getIndexStatus");
+    if (res && res.ok) {
+      updateMatchBadge(res);
+      updateSaveBadge(res);
+    }
   }
 
   function renderFolderChips() {
@@ -133,8 +180,10 @@
 
   async function setSetting(key, value) {
     currentConfig[key] = String(value);
+    updateSaveBadge(null, "saving");
     const res = await rpc("setSetting", { key, value: String(value) });
     updateMatchBadge(res);
+    updateSaveBadge(res);
     if (key === "uiTheme") {
       document.documentElement.setAttribute("data-theme", value === "light" ? "light" : "dark");
     }
@@ -238,12 +287,15 @@
         currentConfig.folders = res.folders;
         document.getElementById("folders").value = res.folders;
         renderFolderChips();
+        updateMatchBadge(res);
+        updateSaveBadge(res);
       }
     };
 
     document.getElementById("btnApplyFilter").onclick = async () => {
       const errEl = document.getElementById("filterErrorMsg");
       errEl.textContent = "";
+      updateSaveBadge(null, "saving");
       const res = await rpc("applyFilter", {
         orientationFilter: document.getElementById("orientationFilter").value,
         minAspectRatio: Number(document.getElementById("minAspectRatio").value || 0),
@@ -251,8 +303,12 @@
         useFilter: document.getElementById("useFilter").checked,
         filterSql: document.getElementById("filter").value
       });
-      if (res.ok) updateMatchBadge(res);
-      else errEl.textContent = res.error || "Invalid filter SQL.";
+      if (res.ok) {
+        updateMatchBadge(res);
+        updateSaveBadge(res);
+      } else {
+        errEl.textContent = res.error || "Invalid filter SQL.";
+      }
     };
 
     document.getElementById("btnClearFilter").onclick = async () => {
@@ -278,14 +334,42 @@
 
     document.getElementById("btnResetWallpaper").onclick = () => rpc("resetWallpaper");
     document.getElementById("btnOpenAppData").onclick = () => rpc("openAppData");
-    document.getElementById("btnTestScreensaver").onclick = () => rpc("testScreensaver");
+    document.getElementById("btnTestScreensaver").onclick = async () => {
+      const res = await rpc("testScreensaver");
+      updateSaveBadge(res);
+    };
     document.getElementById("btnSetDefaultScreensaver").onclick = async () => {
       const btn = document.getElementById("btnSetDefaultScreensaver");
       const res = await rpc("setAsDefaultScreensaver");
+      updateSaveBadge(res);
       btn.textContent = res && res.ok ? "Default Screensaver Set ✓" : "Failed to Set Default";
       setTimeout(() => { btn.textContent = "Set as Default Screensaver"; }, 3000);
     };
-    document.getElementById("btnSaveClose").onclick = () => rpc("saveAndClose");
+    document.getElementById("btnSave").onclick = async () => {
+      const btn = document.getElementById("btnSave");
+      updateSaveBadge(null, "saving");
+      const res = await rpc("saveSettings");
+      updateMatchBadge(res);
+      updateSaveBadge(res);
+      if (res && res.ok) {
+        btn.textContent = "Saved ✓";
+        setTimeout(() => { btn.textContent = "Save"; }, 1800);
+      }
+    };
+    document.getElementById("btnClose").onclick = () => rpc("closeWindow");
+
+    document.getElementById("btnTestWeather").onclick = async () => {
+      const status = document.getElementById("idleWeatherStatus");
+      status.textContent = "Checking…";
+      status.classList.remove("error-text");
+      const res = await rpc("idleTvWeatherPreview");
+      if (res && res.ok) {
+        status.textContent = `${res.label}: ${res.temperature}, ${res.description}`;
+      } else {
+        status.textContent = (res && res.error) || "Weather lookup failed.";
+        status.classList.add("error-text");
+      }
+    };
 
     document.getElementById("btnCheckUpdates").onclick = async () => {
       const status = document.getElementById("updateStatusText");
@@ -310,7 +394,26 @@
       renderFolderChips();
       renderMonitors(data.monitors);
       updateMatchBadge(data);
-      loadFolderTree();
+      updateSaveBadge(data);
+
+      if (!pollTimer) {
+        pollTimer = setInterval(refreshIndexStatus, 1500);
+        window.addEventListener("focus", refreshIndexStatus);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) refreshIndexStatus();
+        });
+      }
+
+      const treeDetails = document.querySelector("#tabFolders details");
+      let treeLoaded = false;
+      if (treeDetails) {
+        treeDetails.addEventListener("toggle", () => {
+          if (treeDetails.open && !treeLoaded) {
+            treeLoaded = true;
+            loadFolderTree();
+          }
+        });
+      }
     }
   }
 

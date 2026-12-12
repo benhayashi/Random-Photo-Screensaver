@@ -11,12 +11,12 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using RPS.Media;
 using RPS.UI;
+using RPS.IdleTv;
 
 namespace RPS
 {
     public partial class Monitor : Form
     {
-        private static readonly Random rnd = new Random();
         private readonly int id;
         private readonly Screensaver screensaver;
         private readonly bool _isPreview;
@@ -61,6 +61,29 @@ namespace RPS
 
         [DllImport("user32.dll")]
         private static extern bool GetClientRect(IntPtr hWnd, out Rectangle lpRect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private const uint SWP_SHOWWINDOW = 0x0040;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (!_isPreview)
+                {
+                    cp.ExStyle |= WS_EX_TOOLWINDOW;
+                }
+                return cp;
+            }
+        }
 
         private static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex)
             => IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : new IntPtr(GetWindowLong32(hWnd, nIndex));
@@ -141,9 +164,13 @@ namespace RPS
                     WindowState = FormWindowState.Normal;
                     Bounds = _targetBounds;
                     TopMost = true;
+                    SetWindowPos(Handle, HWND_TOPMOST, _targetBounds.X, _targetBounds.Y, _targetBounds.Width, _targetBounds.Height, SWP_SHOWWINDOW);
                 }
+                StartupProfiler.Mark($"Monitor {id}: Monitor_Load start");
                 InitializeMpvAndOverlay();
+                StartupProfiler.Mark($"Monitor {id}: InitializeMpvAndOverlay done");
                 SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+                SetForegroundWindow(Handle);
                 BringToFront();
                 Activate();
                 Focus();
@@ -156,8 +183,16 @@ namespace RPS
                 {
                     nextImage(1, false);
                     setTimerInterval();
+                    if (currentImage != null && !_isPreview)
+                    {
+                        _overlay?.SetCurtainBlackImmediate();
+                    }
                     showImage(false);
-                    startTimer();
+                    if (currentImage == null || _isPreview)
+                    {
+                        startTimer();
+                    }
+                    StartupProfiler.Mark($"Monitor {id}: first image queued");
                 }
             }
         }
@@ -217,9 +252,11 @@ namespace RPS
             screensaver.appConfig.EnsureMonitorDefaults(id);
 
             _overlay.SetUiScale(GetEffectiveOverlayScale());
+            _overlay.SetFilenameOverlayStyle(screensaver.appConfig.GetString("filenameOverlayStyle", "white_shadow"));
+            _overlay.SetIdlePanelProvider(screensaver.appConfig.GetBool("idleTvMode") ? screensaver.BuildIdlePanelState : null);
             _overlay.SetClock(
-                screensaver.appConfig.GetString("clock" + (id + 1), "none"),
-                screensaver.appConfig.GetString("clockFormat" + (id + 1), "HH:mm"));
+                screensaver.appConfig.GetString("clockM" + (id + 1), "none"),
+                screensaver.appConfig.GetString("clockFormatM" + (id + 1), "HH:mm"));
 
             UpdateOverlayTextState();
         }
@@ -231,11 +268,19 @@ namespace RPS
             bool showFilename = screensaver.appConfig.GetBool("showFilenameM" + (id + 1));
             bool showMeta = screensaver.appConfig.GetBool("showQuickMetadataM" + (id + 1));
 
-            _overlay.SetFilename(path, showFilename);
-            string metaText = quickMetadata != null
-                ? quickMetadata.fillTemplate(screensaver.appConfig.GetString("quickMetadata"))
-                : string.Empty;
-            _overlay.SetMetadata(metaText, showMeta);
+            _overlay.BeginUpdate();
+            try
+            {
+                _overlay.SetFilename(path, showFilename);
+                string metaText = quickMetadata != null
+                    ? quickMetadata.fillTemplate(screensaver.appConfig.GetString("quickMetadata"))
+                    : string.Empty;
+                _overlay.SetMetadata(metaText, showMeta);
+            }
+            finally
+            {
+                _overlay.EndUpdate();
+            }
         }
 
         public void UpdateIndexProgressOverlay(string infoText)
@@ -253,7 +298,19 @@ namespace RPS
         {
             if (_overlay != null && !IsDisposed && !string.IsNullOrEmpty(message))
             {
-                try { BeginInvoke(() => _overlay?.ShowToast(message.Replace("<br/>", "\n"), fade)); } catch { }
+                string formatted = message.Replace("<br/>", "\n");
+                try
+                {
+                    if (InvokeRequired)
+                    {
+                        BeginInvoke(() => _overlay?.ShowToast(formatted, fade));
+                    }
+                    else
+                    {
+                        _overlay.ShowToast(formatted, fade);
+                    }
+                }
+                catch { }
             }
             return message;
         }
@@ -305,9 +362,10 @@ namespace RPS
 
         public void showImage(bool animated)
         {
-            if (currentImage == null) return;
+            if (currentImage == null) { StartupProfiler.Mark($"Monitor {id}: showImage skipped (currentImage=null)"); return; }
             string sourcePath = imagePath();
-            if (string.IsNullOrWhiteSpace(sourcePath)) return;
+            if (string.IsNullOrWhiteSpace(sourcePath)) { StartupProfiler.Mark($"Monitor {id}: showImage skipped (empty path)"); return; }
+            StartupProfiler.Mark($"Monitor {id}: showImage({sourcePath})");
 
             if (_isPreview)
             {
@@ -317,12 +375,22 @@ namespace RPS
 
             if (_mpvView == null || !_mpvView.IsMpvReady) return;
 
+            // Pause the slide countdown while fading out, loading/decoding over SMB, and rendering the new frame;
+            // OnMpvFileLoaded restarts the full display interval once the new photo is actually visible.
+            timer.Stop();
+
             long reqId = ++_showRequestId;
             bool isVideo = screensaver.appConfig.IsVideoFile(sourcePath);
             bool fadeToBlack = animated && screensaver.appConfig.GetString("transitionMode", "fade_to_black") != "none";
-            int fadeMs = Math.Clamp(screensaver.appConfig.GetInt("transitionDurationMs", 600), 100, 3000) / 2;
+            int fadeMs = GetFadeHalfMs();
 
-            Action loadAction = () => BeginAsyncMediaLoad(reqId, sourcePath, isVideo);
+            // Start decoding / transcoding / ambient-backdrop composition NOW, in parallel with the fade-out,
+            // so that work is hidden inside the transition instead of adding black-screen latency after it.
+            var plan = BuildMediaPlan(sourcePath, isVideo);
+            plan.FadeToBlack = fadeToBlack;
+            Task<string> prepared = PrepareDisplayPathAsync(plan);
+
+            Action loadAction = () => CompleteMediaLoad(reqId, plan, prepared);
 
             if (fadeToBlack && _overlay != null)
             {
@@ -330,64 +398,218 @@ namespace RPS
             }
             else
             {
+                _overlay?.CancelPendingFade();
                 loadAction();
             }
         }
 
-        private void BeginAsyncMediaLoad(long reqId, string sourcePath, bool isVideo)
+        private bool IdleTvActive => !_isPreview && screensaver.appConfig.GetBool("idleTvMode");
+
+        private int GetFadeHalfMs()
         {
-            Task.Run(() =>
+            int total = IdleTvActive
+                ? screensaver.appConfig.GetInt("idleTvFadeMs", 1800)
+                : screensaver.appConfig.GetInt("transitionDurationMs", 600);
+            return Math.Clamp(total, 100, 4000) / 2;
+        }
+
+        private sealed class MediaPlan
+        {
+            public string SourcePath;
+            public long ImageId;
+            public bool IsVideo;
+            public bool NeedsTranscode;
+            public bool NeedsMetadataLookup;
+            public bool Idle;
+            public bool FadeToBlack;
+            public IdleTvLayout Layout;
+            public int ScreenWidth;
+            public int ScreenHeight;
+        }
+
+        private MediaPlan BuildMediaPlan(string sourcePath, bool isVideo)
+        {
+            bool needsMeta = currentImage != null &&
+                             (quickMetadata == null || quickMetadata.metadata == null || quickMetadata.metadata.Count == 0) &&
+                             screensaver.appConfig.GetBool("showQuickMetadataM" + (id + 1));
+
+            var plan = new MediaPlan
             {
-                string displayPath = sourcePath;
-                if (!isVideo && ImageTranscodeCache.NeedsTranscode(sourcePath, screensaver.appConfig))
+                SourcePath = sourcePath,
+                ImageId = currentImage != null && currentImage["id"] != DBNull.Value ? Convert.ToInt64(currentImage["id"]) : 0,
+                IsVideo = isVideo,
+                NeedsTranscode = !isVideo && ImageTranscodeCache.NeedsTranscode(sourcePath, screensaver.appConfig),
+                NeedsMetadataLookup = needsMeta,
+                ScreenWidth = Math.Max(1, Bounds.Width),
+                ScreenHeight = Math.Max(1, Bounds.Height)
+            };
+
+            if (IdleTvActive)
+            {
+                plan.Idle = true;
+                int mediaW = 0, mediaH = 0;
+                if (currentImage != null && currentImage.Table.Columns.Contains("display_width") && currentImage.Table.Columns.Contains("display_height"))
+                {
+                    mediaW = currentImage["display_width"] == DBNull.Value ? 0 : Convert.ToInt32(currentImage["display_width"]);
+                    mediaH = currentImage["display_height"] == DBNull.Value ? 0 : Convert.ToInt32(currentImage["display_height"]);
+                }
+
+                var mode = IdleTvLayoutPlanner.ParseMode(screensaver.appConfig.GetString("idleTvFillMode", "smart"));
+                plan.Layout = IdleTvLayoutPlanner.Plan(mode, mediaW, mediaH, plan.ScreenWidth, plan.ScreenHeight, isVideo);
+            }
+
+            return plan;
+        }
+
+        private void EnsurePlanMetadata(MediaPlan plan, long reqId)
+        {
+            if (!plan.NeedsMetadataLookup || string.IsNullOrWhiteSpace(plan.SourcePath)) return;
+            try
+            {
+                var info = MediaMetadataReader.Read(plan.SourcePath, plan.IsVideo);
+                if (!string.IsNullOrWhiteSpace(info.TabDelimitedMetadata))
+                {
+                    if (reqId == _showRequestId)
+                    {
+                        quickMetadata = new MetadataTemplate(info.TabDelimitedMetadata, screensaver.appConfig.GetString("quickMetadata"));
+                        if (!IsDisposed && IsHandleCreated)
+                        {
+                            try { BeginInvoke(UpdateOverlayTextState); } catch { }
+                        }
+                    }
+                    if (plan.ImageId > 0 && screensaver.fileNodes != null && !screensaver.readOnly)
+                    {
+                        screensaver.fileNodes.fileDatabase.addMetadataToDB(
+                            plan.ImageId,
+                            info.TabDelimitedMetadata,
+                            info.RawWidth,
+                            info.RawHeight,
+                            info.Orientation,
+                            info.DisplayWidth,
+                            info.DisplayHeight,
+                            info.MediaType,
+                            info.IsHdr,
+                            info.DurationSeconds);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private Task<string> PrepareDisplayPathAsync(MediaPlan plan)
+        {
+            long reqId = _showRequestId;
+            if (plan.NeedsMetadataLookup)
+            {
+                _ = Task.Run(() => EnsurePlanMetadata(plan, reqId));
+            }
+
+            if (plan.Idle && plan.Layout == IdleTvLayout.ContainWithBackdrop && !plan.IsVideo)
+            {
+                return Task.Run(() =>
                 {
                     try
                     {
-                        int maxDim = Math.Max(Bounds.Width, Bounds.Height);
-                        displayPath = ImageTranscodeCache.ResolveDisplayPath(sourcePath, screensaver.appConfig, maxDim);
+                        return IdleTvBackdropComposer.EnsureComposite(plan.SourcePath, plan.ScreenWidth, plan.ScreenHeight);
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine("Transcode failed: " + ex.Message);
+                        Debug.WriteLine("Idle TV backdrop failed, falling back to contain: " + ex.Message);
+                        plan.Layout = IdleTvLayout.Contain;
+                        return plan.NeedsTranscode ? TryTranscode(plan) : plan.SourcePath;
                     }
-                }
-                return displayPath;
-            }).ContinueWith(t =>
+                });
+            }
+
+            if (plan.NeedsTranscode)
+            {
+                return Task.Run(() => TryTranscode(plan));
+            }
+
+            return Task.FromResult(plan.SourcePath);
+        }
+
+        private string TryTranscode(MediaPlan plan)
+        {
+            try
+            {
+                int maxDim = Math.Max(plan.ScreenWidth, plan.ScreenHeight);
+                return ImageTranscodeCache.ResolveDisplayPath(plan.SourcePath, screensaver.appConfig, maxDim);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Transcode failed: " + ex.Message);
+                return plan.SourcePath;
+            }
+        }
+
+        private void CompleteMediaLoad(long reqId, MediaPlan plan, Task<string> prepared)
+        {
+            if (prepared.IsCompletedSuccessfully)
+            {
+                DispatchToMpv(reqId, plan, prepared.Result);
+                return;
+            }
+
+            prepared.ContinueWith(t =>
             {
                 if (IsDisposed || reqId != _showRequestId) return;
-
-                string displayPath = t.IsFaulted ? sourcePath : t.Result;
-                bool cover = screensaver.appConfig.GetString("fitTo", "contain") == "cover";
-                bool stretch = isVideo
-                    ? screensaver.appConfig.GetBool("stretchSmallVideos")
-                    : screensaver.appConfig.GetBool("stretchSmallImages");
-                bool mute = screensaver.appConfig.GetBool("videosMute", true);
-                bool loop = screensaver.appConfig.GetBool("videosLoop", true);
-
-                double startSec = 0;
-                if (isVideo && screensaver.appConfig.GetString("videosPlay", "clip") == "clip")
-                {
-                    double dur = quickMetadata != null && currentImage.Table.Columns.Contains("duration_sec") && currentImage["duration_sec"] != DBNull.Value
-                        ? Convert.ToDouble(currentImage["duration_sec"])
-                        : 0;
-                    double intervalSec = timer.Interval / 1000.0;
-                    if (dur > intervalSec + 2.0)
-                    {
-                        startSec = rnd.NextDouble() * (dur - intervalSec);
-                    }
-                }
-
-                // If Magick.NET transcoded it, AutoOrient already baked rotation in
-                int rot = (!string.Equals(displayPath, sourcePath, StringComparison.OrdinalIgnoreCase)) ? 0 : _currentRotationDeg;
-                UpdateOverlayTextState();
-                _mpvView.LoadMedia(displayPath, isVideo, startSec, mute, loop, cover, stretch, rot);
+                DispatchToMpv(reqId, plan, t.IsFaulted || t.IsCanceled ? plan.SourcePath : t.Result);
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void DispatchToMpv(long reqId, MediaPlan plan, string displayPath)
+        {
+            if (IsDisposed || reqId != _showRequestId) return;
+            StartupProfiler.Mark($"Monitor {id}: DispatchToMpv({displayPath}) ready={_mpvView?.IsMpvReady}");
+
+            string sourcePath = plan.SourcePath;
+            bool isVideo = plan.IsVideo;
+
+            bool cover = screensaver.appConfig.GetString("fitTo", "contain") == "cover";
+            bool stretch = isVideo
+                ? screensaver.appConfig.GetBool("stretchSmallVideos")
+                : screensaver.appConfig.GetBool("stretchSmallImages");
+            double alignY = 0.0;
+
+            if (plan.Idle)
+            {
+                // Idle TV owns the fit: ambient frames are pre-sized to the screen, otherwise cover (top-biased) or plain contain.
+                cover = plan.Layout == IdleTvLayout.Cover;
+                stretch = true;
+                alignY = cover && !isVideo ? IdleTvLayoutPlanner.CoverAlignY : 0.0;
+            }
+            bool mute = screensaver.appConfig.GetBool("videosMute", true);
+            bool loop = screensaver.appConfig.GetBool("videosLoop", true);
+
+            double startSec = 0;
+            if (isVideo && screensaver.appConfig.GetString("videosPlay", "clip") == "clip")
+            {
+                double dur = quickMetadata != null && currentImage.Table.Columns.Contains("duration_sec") && currentImage["duration_sec"] != DBNull.Value
+                    ? Convert.ToDouble(currentImage["duration_sec"])
+                    : 0;
+                double intervalSec = timer.Interval / 1000.0;
+                if (dur > intervalSec + 2.0)
+                {
+                    startSec = Random.Shared.NextDouble() * (dur - intervalSec);
+                }
+            }
+
+            // If Magick.NET transcoded/composed it, AutoOrient already baked rotation in
+            int rot = (!string.Equals(displayPath, sourcePath, StringComparison.OrdinalIgnoreCase)) ? 0 : _currentRotationDeg;
+            UpdateOverlayTextState();
+            _mpvView.LoadMedia(displayPath, isVideo, startSec, mute, loop, cover, stretch, rot, alignY, clearBehindCurtain: plan.FadeToBlack);
         }
 
         private void OnMpvFileLoaded(object sender, EventArgs e)
         {
-            int fadeMs = Math.Clamp(screensaver.appConfig.GetInt("transitionDurationMs", 600), 100, 3000) / 2;
-            _overlay?.FadeInFromBlack(fadeMs);
+            StartupProfiler.Mark($"Monitor {id}: OnMpvFileLoaded");
+            _overlay?.FadeInFromBlack(GetFadeHalfMs());
+            if (!paused && (id == 0 || !screensaver.appConfig.GetBool("syncScreens", true)))
+            {
+                setTimerInterval();
+                startTimer();
+            }
         }
 
         private void OnMpvDurationDiscovered(object sender, double durationSec)
@@ -410,10 +632,40 @@ namespace RPS
 
         private void OnMpvLoadFailedOrTimedOut(object sender, EventArgs e)
         {
-            Debug.WriteLine($"Skipping stalled/unplayable file on monitor {id + 1}: {imagePath()}");
-            _overlay?.FadeInFromBlack(150);
+            string failedPath = imagePath();
+            DataRow failedRow = currentImage;
+            StartupProfiler.Mark($"Monitor {id}: OnMpvLoadFailedOrTimedOut({failedPath})");
+            Debug.WriteLine($"Skipping stalled/unplayable file on monitor {id + 1}: {failedPath}");
+
+            if (failedRow != null)
+            {
+                long failedId = failedRow["id"] != DBNull.Value ? Convert.ToInt64(failedRow["id"]) : 0;
+                if (failedId > 0 && !string.IsNullOrEmpty(failedPath))
+                {
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (!File.Exists(failedPath))
+                            {
+                                screensaver.fileNodes?.deleteFromDB(failedId);
+                            }
+                        }
+                        catch { }
+                    });
+                }
+            }
+
             nextImage(1, false);
-            showImage(false);
+            if (currentImage != null)
+            {
+                showImage(false);
+            }
+            else
+            {
+                _overlay?.FadeInFromBlack(150);
+                startTimer();
+            }
         }
 
         private void OnMpvEndFile(object sender, int error)
@@ -503,9 +755,11 @@ namespace RPS
                         newOrientation = rotate90[i];
                     }
 
-                    screensaver.fileNodes.exifToolCommand($"{path}\n-P\n-overwrite_original\n-n\n-Orientation={newOrientation}");
-                    string meta = screensaver.fileNodes.exifToolGetMetadata(path + Constants.ExifToolMetadataOptions, Convert.ToInt64(currentImage["id"]));
-                    screensaver.fileNodes.addMetadataToDB(Convert.ToInt64(currentImage["id"]), meta);
+                    long imageId = Convert.ToInt64(currentImage["id"]);
+                    MediaMetadataWriter.SetOrientation(path, newOrientation);
+                    screensaver.fileNodes.RefreshFileMetadata(imageId, path);
+                    readMetadataImage();
+                    showImage(false);
                     showInfoOnMonitor("Orientation saved", false, true);
                 }
                 catch (Exception e)
@@ -530,11 +784,11 @@ namespace RPS
 
             try
             {
-                int ratingPercent = rating switch { 1 => 1, 2 => 25, 3 => 50, 4 => 75, 5 => 99, _ => 0 };
                 string path = imagePath();
-                screensaver.fileNodes.exifToolCommand($"{path}\n-P\n-overwrite_original\n-n\n-RatingPercent={ratingPercent}\n-Rating={rating}");
-                string meta = screensaver.fileNodes.exifToolGetMetadata(path + Constants.ExifToolMetadataOptions, Convert.ToInt64(currentImage["id"]));
-                screensaver.fileNodes.addMetadataToDB(Convert.ToInt64(currentImage["id"]), meta);
+                long imageId = Convert.ToInt64(currentImage["id"]);
+                MediaMetadataWriter.SetRating(path, rating);
+                screensaver.fileNodes.RefreshFileMetadata(imageId, path);
+                readMetadataImage();
                 showInfoOnMonitor($"Star rating set to {rating} stars", true);
             }
             catch (Exception e)
@@ -717,9 +971,6 @@ namespace RPS
                 nextRow = screensaver.fileNodes.getSequentialImage(Convert.ToInt64(currentImage["id"]), stepBy, !setCurrentImage);
             }
 
-            if (nextRow != null && !fileExistsOnDisk(nextRow))
-                return previousImage(1, panoramaShownPreviously, setCurrentImage);
-
             if (setCurrentImage)
             {
                 currentImage = nextRow;
@@ -778,9 +1029,6 @@ namespace RPS
                 currentImage = screensaver.fileNodes.getSequentialImage(step);
             }
 
-            if (currentImage != null && !fileExistsOnDisk(currentImage))
-                return nextImage(step, panoramaShownPreviously);
-
             if (currentImage != null)
             {
                 screensaver.appendDebugFile(id, Convert.ToString(currentImage["path"]));
@@ -794,11 +1042,16 @@ namespace RPS
             if (id == 0 || !screensaver.appConfig.GetBool("syncScreens", true))
             {
                 int timeout = Math.Max(1, screensaver.appConfig.GetInt("timeout", 10)) * 1000;
-                if (screensaver.appConfig.GetBool("variableTimeout"))
+                if (IdleTvActive)
+                {
+                    // Idle TV: one long, steady interval (no random jitter).
+                    timeout = Math.Max(10, screensaver.appConfig.GetInt("idleTvIntervalSeconds", 120)) * 1000;
+                }
+                else if (screensaver.appConfig.GetBool("variableTimeout"))
                 {
                     int tMin = Math.Max(1000, Math.Min(timeout, screensaver.appConfig.GetInt("timeoutMax", 20) * 1000));
                     int tMax = Math.Max(tMin, screensaver.appConfig.GetInt("timeoutMax", 20) * 1000);
-                    timeout = rnd.Next(tMin, tMax + 1);
+                    timeout = Random.Shared.Next(tMin, tMax + 1);
                 }
                 timer.Interval = timeout;
             }
@@ -837,13 +1090,40 @@ namespace RPS
             }
         }
 
+        public void HideImmediate()
+        {
+            try
+            {
+                timer.Stop();
+                _mpvView?.StopPlayback();
+                if (_overlay != null && !_overlay.IsDisposed)
+                {
+                    _overlay.Hide();
+                }
+                Hide();
+            }
+            catch { }
+        }
+
+        public void SetMonitorTopMost(bool topMost)
+        {
+            if (IsDisposed) return;
+            TopMost = topMost;
+            if (_overlay != null && !_overlay.IsDisposed)
+            {
+                _overlay.SetOverlayTopMost(topMost);
+            }
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             if (!_isPreview)
             {
                 SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-                _overlay?.Close();
-                _overlay?.Dispose();
+                if (_overlay != null && !_overlay.IsDisposed)
+                {
+                    _overlay.Dispose();
+                }
                 _mpvView?.Dispose();
             }
             _previewBox?.Image?.Dispose();

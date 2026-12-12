@@ -13,8 +13,12 @@ namespace RPS.Media
 
         public const int MpvEventNone = 0;
         public const int MpvEventShutdown = 1;
+        public const int MpvEventCommandReply = 5;
+        public const int MpvEventStartFile = 6;
         public const int MpvEventEndFile = 7;
         public const int MpvEventFileLoaded = 8;
+        public const int MpvEventVideoReconfig = 17;
+        public const int MpvEventPlaybackRestart = 21;
 
         public const int MpvFormatNone = 0;
         public const int MpvFormatString = 1;
@@ -30,15 +34,39 @@ namespace RPS.Media
             public IntPtr data;
         }
 
-        public static bool IsAvailable()
+        public const string LibMpvPathEnvVar = "RPS_LIBMPV_PATH";
+
+        static LibMpvInterop()
         {
-            if (NativeLibrary.TryLoad(DllName, out IntPtr handle))
+            NativeLibrary.SetDllImportResolver(typeof(LibMpvInterop).Assembly, (libraryName, assembly, searchPath) =>
             {
-                NativeLibrary.Free(handle);
-                return true;
+                if (!string.Equals(libraryName, DllName, StringComparison.OrdinalIgnoreCase))
+                    return IntPtr.Zero;
+
+                return TryLoadLibMpv(out IntPtr handle) ? handle : IntPtr.Zero;
+            });
+        }
+
+        private static bool TryLoadLibMpv(out IntPtr handle)
+        {
+            string envPath = Environment.GetEnvironmentVariable(LibMpvPathEnvVar);
+            if (!string.IsNullOrWhiteSpace(envPath))
+            {
+                string candidate = Directory.Exists(envPath) ? Path.Combine(envPath, DllName) : envPath;
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(Path.GetFullPath(candidate), out handle))
+                    return true;
             }
+
             string localPath = Path.Combine(AppContext.BaseDirectory, DllName);
             if (File.Exists(localPath) && NativeLibrary.TryLoad(localPath, out handle))
+                return true;
+
+            return NativeLibrary.TryLoad(DllName, typeof(LibMpvInterop).Assembly, null, out handle);
+        }
+
+        public static bool IsAvailable()
+        {
+            if (TryLoadLibMpv(out IntPtr handle))
             {
                 NativeLibrary.Free(handle);
                 return true;

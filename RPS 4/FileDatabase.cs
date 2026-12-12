@@ -5,10 +5,19 @@ using System.Data;
 using System.Diagnostics;
 using System.IO;
 using Microsoft.Data.Sqlite;
+using RPS.Configuration;
 using RPS.Database;
 
 namespace RPS
 {
+    public readonly struct MediaIndexSnapshot
+    {
+        public int TotalCount { get; init; }
+        public int FilterCount { get; init; }
+        public int PendingMetadataCount { get; init; }
+        public bool IsIndexing { get; init; }
+    }
+
     public class FileDatabase
     {
         private readonly DBConnector dbConnector;
@@ -38,6 +47,121 @@ namespace RPS
             cmd.CommandText = "ATTACH DATABASE @mdbPath AS mdb;";
             cmd.Parameters.AddWithValue("@mdbPath", metadataDbPath);
             cmd.ExecuteNonQuery();
+        }
+
+        public static MediaIndexSnapshot QueryDiskIndexSnapshot(
+            AppConfig config,
+            int monitorWidth = 1920,
+            int monitorHeight = 1080,
+            string storeDbPath = null,
+            string metaDbPath = null,
+            bool throwOnInvalidFilterSql = false)
+        {
+            storeDbPath ??= Constants.selectProgramAppDataFolder(Constants.DbFileName);
+            metaDbPath ??= Constants.selectProgramAppDataFolder(Constants.MetadataFileName);
+
+            if (string.IsNullOrWhiteSpace(storeDbPath) || !File.Exists(storeDbPath))
+            {
+                return default;
+            }
+
+            try
+            {
+                using var conn = new SqliteConnection($"Data Source={storeDbPath};Mode=ReadWrite;Pooling=False;Default Timeout=5;");
+                conn.Open();
+
+                using var checkCmd = conn.CreateCommand();
+                checkCmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='FileNodes' LIMIT 1;";
+                if (checkCmd.ExecuteScalar() == null)
+                {
+                    return default;
+                }
+
+                int total = 0;
+                int pending = 0;
+                using (var countCmd = conn.CreateCommand())
+                {
+                    countCmd.CommandText = "SELECT COUNT(id), COALESCE(SUM(CASE WHEN metainfoindexed = 0 THEN 1 ELSE 0 END), 0) FROM `FileNodes`;";
+                    using var r = countCmd.ExecuteReader();
+                    if (r.Read())
+                    {
+                        total = r.IsDBNull(0) ? 0 : r.GetInt32(0);
+                        pending = r.IsDBNull(1) ? 0 : r.GetInt32(1);
+                    }
+                }
+
+                int filtered = total;
+                if (config != null)
+                {
+                    string combined = FilterSqlBuilder.BuildEffectiveFilter(config, monitorWidth, monitorHeight);
+
+                    if (!string.IsNullOrWhiteSpace(combined))
+                    {
+                        string normalizedSql = combined.Replace("\\t", "\t").Replace("\\n", "\n");
+                        if (!string.IsNullOrWhiteSpace(metaDbPath) && File.Exists(metaDbPath))
+                        {
+                            using (var attach = conn.CreateCommand())
+                            {
+                                attach.CommandText = "ATTACH DATABASE @mdbPath AS mdb;";
+                                attach.Parameters.AddWithValue("@mdbPath", metaDbPath);
+                                attach.ExecuteNonQuery();
+                            }
+
+                            using var filterCmd = conn.CreateCommand();
+                            filterCmd.CommandText = $"SELECT COUNT(`FileNodes`.id) FROM `FileNodes` LEFT JOIN mdb.Metadata USING (id) WHERE {normalizedSql};";
+                            object val = filterCmd.ExecuteScalar();
+                            filtered = val != null && val != DBNull.Value ? Convert.ToInt32(val) : 0;
+                        }
+                        else if (throwOnInvalidFilterSql)
+                        {
+                            // Validate custom SQL syntax against an in-memory Metadata table stub even before meta.sqlite exists
+                            using var tempMeta = conn.CreateCommand();
+                            tempMeta.CommandText = $"CREATE TEMP TABLE TempMeta ({Constants.MetadataDefinition.SQLColumnDefs()}); SELECT COUNT(`FileNodes`.id) FROM `FileNodes` LEFT JOIN TempMeta USING (id) WHERE {normalizedSql};";
+                            tempMeta.ExecuteScalar();
+                            filtered = 0;
+                        }
+                        else
+                        {
+                            filtered = 0;
+                        }
+                    }
+                }
+
+                return new MediaIndexSnapshot
+                {
+                    TotalCount = total,
+                    FilterCount = filtered,
+                    PendingMetadataCount = pending,
+                    IsIndexing = false
+                };
+            }
+            catch
+            {
+                if (throwOnInvalidFilterSql) throw;
+                return default;
+            }
+        }
+
+        public bool TryStoreAndClose(int timeoutMs = 250)
+        {
+            if (!System.Threading.Monitor.TryEnter(_dbLock, timeoutMs))
+                return false;
+
+            try
+            {
+                if (!readOnly)
+                {
+                    dbConnector.saveDBToFile();
+                }
+                toggleMetadataTransaction(true);
+                dbConnector.Close();
+                metaDataDbConnector.Close();
+                return true;
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(_dbLock);
+            }
         }
 
         public void CloseConnections()
@@ -87,6 +211,12 @@ namespace RPS
 
         public string filterReady() => filterReady(false);
 
+        private const string FilterProjectionColumns =
+            "`FileNodes`.*, " +
+            "`Metadata`.width, `Metadata`.height, `Metadata`.area, `Metadata`.orientation, " +
+            "`Metadata`.display_width, `Metadata`.display_height, `Metadata`.aspect_ratio, " +
+            "`Metadata`.media_type, `Metadata`.is_hdr, `Metadata`.duration_sec";
+
         public string filterReady(bool force)
         {
             if (!useFilter) return "FileNodes";
@@ -94,15 +224,15 @@ namespace RPS
             {
                 using (var drop = dbConnector.connection.CreateCommand())
                 {
-                    drop.CommandText = "DROP TABLE IF EXISTS Filter;";
+                    drop.CommandText = "DROP TABLE IF EXISTS temp.Filter;";
                     drop.ExecuteNonQuery();
                 }
 
                 using (var create = dbConnector.connection.CreateCommand())
                 {
                     create.CommandText = string.IsNullOrWhiteSpace(filterSQL)
-                        ? "CREATE TEMP TABLE Filter AS SELECT * FROM `FileNodes` LEFT JOIN mdb.Metadata USING (id);"
-                        : $"CREATE TEMP TABLE Filter AS SELECT * FROM `FileNodes` LEFT JOIN mdb.Metadata USING (id) WHERE {filterSQL};";
+                        ? $"CREATE TEMP TABLE Filter AS SELECT {FilterProjectionColumns} FROM `FileNodes` LEFT JOIN mdb.Metadata AS `Metadata` USING (id); CREATE INDEX IF NOT EXISTS temp.Filter_Id ON Filter(id);"
+                        : $"CREATE TEMP TABLE Filter AS SELECT {FilterProjectionColumns} FROM `FileNodes` LEFT JOIN mdb.Metadata AS `Metadata` USING (id) WHERE {filterSQL}; CREATE INDEX IF NOT EXISTS temp.Filter_Id ON Filter(id);";
                     create.ExecuteNonQuery();
                 }
 
@@ -269,8 +399,13 @@ namespace RPS
             lock (_dbLock)
             {
                 string tableName = filterReady();
+                int count = nrImagesFilter();
+                if (count <= 0) return null;
+
+                int skip = Random.Shared.Next(count);
                 using var cmd = dbConnector.connection.CreateCommand();
-                cmd.CommandText = $"SELECT id FROM `{tableName}` ORDER BY RANDOM() LIMIT 1;";
+                cmd.CommandText = $"SELECT id FROM `{tableName}` LIMIT 1 OFFSET @skip;";
+                cmd.Parameters.AddWithValue("@skip", skip);
                 var dr = DBConnector.executeReaderFirstDataRow(cmd);
                 if (dr == null) return null;
                 return getImageById(Convert.ToInt64(dr["id"]), offset);
@@ -309,6 +444,7 @@ namespace RPS
                 }
                 using (var cmd = metaDataDbConnector.connection.CreateCommand())
                 {
+                    cmd.Transaction = metaDataTransaction;
                     cmd.CommandText = "DELETE FROM `Metadata` WHERE id = @id;";
                     cmd.Parameters.AddWithValue("@id", id);
                     try { r += cmd.ExecuteNonQuery(); } catch { }
@@ -363,6 +499,7 @@ namespace RPS
                     foreach (long id in ids)
                     {
                         using var del = metaDataDbConnector.connection.CreateCommand();
+                        del.Transaction = metaDataTransaction;
                         del.CommandText = "DELETE FROM `Metadata` WHERE id = @id;";
                         del.Parameters.AddWithValue("@id", id);
                         r += del.ExecuteNonQuery();
@@ -454,6 +591,23 @@ namespace RPS
                 .Replace("_", "\\_");
         }
 
+        public bool TryStorePersistant(int timeoutMs = 25)
+        {
+            if (readOnly) return true;
+            if (!System.Threading.Monitor.TryEnter(_dbLock, timeoutMs))
+                return false;
+
+            try
+            {
+                dbConnector.saveDBToFile();
+                return true;
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(_dbLock);
+            }
+        }
+
         public void storePersistant()
         {
             if (readOnly) return;
@@ -468,6 +622,7 @@ namespace RPS
             lock (_dbLock)
             {
                 using var cmd = metaDataDbConnector.connection.CreateCommand();
+                cmd.Transaction = metaDataTransaction;
                 cmd.CommandText = "SELECT `all` FROM `Metadata` WHERE id = @id LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
                 var dr = DBConnector.executeReaderFirstDataRow(cmd);
@@ -523,22 +678,25 @@ namespace RPS
 
         public void toggleMetadataTransaction(bool closeOnly)
         {
-            try
+            lock (_dbLock)
             {
-                if (!readOnly && metaDataTransaction != null)
+                try
                 {
-                    metaDataTransaction.Commit();
-                    metaDataTransaction.Dispose();
-                    metaDataTransaction = null;
+                    if (!readOnly && metaDataTransaction != null)
+                    {
+                        metaDataTransaction.Commit();
+                        metaDataTransaction.Dispose();
+                        metaDataTransaction = null;
+                    }
+                    if (!closeOnly && !readOnly)
+                    {
+                        metaDataTransaction = metaDataDbConnector.connection.BeginTransaction();
+                    }
                 }
-                if (!closeOnly && !readOnly)
+                catch (SqliteException se) when (se.SqliteErrorCode == DBConnector.DatabaseIsLocked)
                 {
-                    metaDataTransaction = metaDataDbConnector.connection.BeginTransaction();
+                    readOnly = true;
                 }
-            }
-            catch (SqliteException se) when (se.SqliteErrorCode == DBConnector.DatabaseIsLocked)
-            {
-                readOnly = true;
             }
         }
 

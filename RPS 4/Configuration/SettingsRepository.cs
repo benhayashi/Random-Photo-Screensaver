@@ -19,10 +19,10 @@ namespace RPS.Configuration
 
         public AppConfig Load()
         {
-            EnsureDirectoryAndSchema();
             var loaded = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             using var conn = OpenConnection();
+            EnsureDirectoryAndSchema(conn);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT key, value FROM Setting;";
             using var reader = cmd.ExecuteReader();
@@ -36,15 +36,17 @@ namespace RPS.Configuration
                 }
             }
 
-            return new AppConfig(loaded);
+            var config = new AppConfig(loaded);
+            config.ApplyEnvironmentOverrides();
+            return config;
         }
 
         public void Save(AppConfig config)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
-            EnsureDirectoryAndSchema();
 
             using var conn = OpenConnection();
+            EnsureDirectoryAndSchema(conn);
             using var tx = conn.BeginTransaction();
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -64,13 +66,6 @@ namespace RPS.Configuration
 
         private SqliteConnection OpenConnection()
         {
-            var conn = new SqliteConnection($"Data Source={_dbPath};Mode=ReadWriteCreate;Default Timeout=10;");
-            conn.Open();
-            return conn;
-        }
-
-        private void EnsureDirectoryAndSchema()
-        {
             string dir = Path.GetDirectoryName(_dbPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             {
@@ -84,7 +79,18 @@ namespace RPS.Configuration
                 try { File.Copy(_dbPath, backupPath, overwrite: false); } catch { }
             }
 
-            using var conn = OpenConnection();
+            var conn = new SqliteConnection($"Data Source={_dbPath};Mode=ReadWriteCreate;Default Timeout=10;");
+            conn.Open();
+            return conn;
+        }
+
+        private static void EnsureDirectoryAndSchema(SqliteConnection conn)
+        {
+            using var checkCmd = conn.CreateCommand();
+            checkCmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='Setting' LIMIT 1;";
+            if (checkCmd.ExecuteScalar() != null)
+                return;
+
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 PRAGMA journal_mode=WAL;

@@ -17,9 +17,22 @@ namespace RPS.Media
     {
         private IntPtr _mpv = IntPtr.Zero;
         private CancellationTokenSource _eventCts;
+        private Task _eventTask;
         private readonly System.Windows.Forms.Timer _loadWatchdog;
+        private readonly System.Windows.Forms.Timer _renderFallbackTimer;
+        private readonly System.Windows.Forms.Timer _presentSettleTimer;
         private bool _disposed;
         private long _loadGeneration;
+        private long _ackedCommandGen;
+        private long _fileLoadedGen;
+        private double _pendingDuration;
+        private string _lastMute;
+        private string _lastLoop;
+        private string _lastPanscan;
+        private string _lastAlignY;
+        private string _lastUnscaled;
+        private string _lastRotate;
+        private string _lastStart;
 
         public event EventHandler FileLoaded;
         public event EventHandler<int> EndFile;
@@ -42,11 +55,36 @@ namespace RPS.Media
             Dock = DockStyle.Fill;
             SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
 
-            _loadWatchdog = new System.Windows.Forms.Timer { Interval = 5000 };
+            // Allow up to 12s for spinning NAS / SMB network shares before skipping a stalled file.
+            _loadWatchdog = new System.Windows.Forms.Timer { Interval = 12000 };
             _loadWatchdog.Tick += (_, _) =>
             {
                 _loadWatchdog.Stop();
+                _renderFallbackTimer.Stop();
+                _presentSettleTimer.Stop();
                 LoadTimedOut?.Invoke(this, EventArgs.Empty);
+            };
+
+            // Fallback only for files without a video stream (where MPV_EVENT_PLAYBACK_RESTART might not fire).
+            // Must be long enough (4000ms) never to beat large 24-60MP JPEG decoding over SMB network shares.
+            _renderFallbackTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+            _renderFallbackTimer.Tick += (_, _) =>
+            {
+                _renderFallbackTimer.Stop();
+                long gen = Interlocked.Read(ref _loadGeneration);
+                if (Interlocked.Read(ref _fileLoadedGen) == gen)
+                {
+                    Interlocked.Exchange(ref _fileLoadedGen, 0);
+                    CompleteFileLoaded();
+                }
+            };
+
+            // Wait ~2.5 VSync frames (40ms) after MPV_EVENT_PLAYBACK_RESTART so D3D11 gpu-next has flipped the new swapchain buffer.
+            _presentSettleTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            _presentSettleTimer.Tick += (_, _) =>
+            {
+                _presentSettleTimer.Stop();
+                CompleteFileLoaded();
             };
         }
 
@@ -64,8 +102,25 @@ namespace RPS.Media
             {
                 ["vo"] = "gpu-next",
                 ["gpu-api"] = "d3d11",
-                ["hwdec"] = hwDecode ? "auto-safe" : "no",
+                ["d3d11-flip"] = "yes",
+                ["hwdec"] = hwDecode ? "d3d11va" : "no",
+                ["hwdec-codecs"] = "all",
+                ["vd-lavc-dr"] = "yes",
+                ["vd-lavc-threads"] = "0",
+                // Native cadence without 4K temporal FBO resampling/blending so Intel iGPUs lock full 60fps on 4K/HD MP4.
                 ["video-sync"] = "audio",
+                ["interpolation"] = "no",
+                ["scale"] = "bilinear",
+                ["cscale"] = "bilinear",
+                ["dscale"] = "bilinear",
+                ["correct-downscaling"] = "no",
+                ["linear-downscaling"] = "no",
+                ["sigmoid-upscaling"] = "no",
+                ["dither"] = "no",
+                ["hdr-compute-peak"] = "no",
+                ["cache"] = "yes",
+                ["demuxer-max-bytes"] = "64MiB",
+                ["demuxer-readahead-secs"] = "5",
                 ["keep-open"] = "yes",
                 ["image-display-duration"] = "inf",
                 ["osc"] = "no",
@@ -73,11 +128,16 @@ namespace RPS.Media
                 ["input-default-bindings"] = "no",
                 ["input-vo-keyboard"] = "no",
                 ["hr-seek"] = "no",
-                ["demuxer-lavf-o"] = "fflags=+genpts"
+                ["demuxer-lavf-o"] = "fflags=+genpts",
+                // Startup/latency trims for a kiosk-style player: no Lua scripts, no youtube-dl hook, no cover-art audio display.
+                ["load-scripts"] = "no",
+                ["ytdl"] = "no",
+                ["audio-display"] = "no"
             };
 
             if (effectiveHdr)
             {
+                opts["fbo-format"] = "rgba16f";
                 opts["target-colorspace-hint"] = "yes";
                 opts["target-prim"] = "auto";
                 opts["target-trc"] = "auto";
@@ -88,11 +148,12 @@ namespace RPS.Media
             }
             else
             {
+                // Halve 4K intermediate FBO memory bandwidth on integrated GPUs when outputting to an 8-bit SDR desktop.
+                opts["fbo-format"] = "rgba8";
                 opts["target-colorspace-hint"] = "no";
                 opts["target-prim"] = "bt.709";
                 opts["target-trc"] = "srgb";
                 opts["tone-mapping"] = string.IsNullOrWhiteSpace(toneMapping) ? "bt.2446a" : toneMapping;
-                opts["hdr-compute-peak"] = "yes";
                 opts["gamut-mapping-mode"] = "perceptual";
             }
 
@@ -135,9 +196,17 @@ namespace RPS.Media
             {
                 if (opts.TryGetValue(key, out var val))
                 {
-                    LibMpvInterop.mpv_set_property_string(_mpv, key, val);
+                    LibMpvInterop.CommandAsync(_mpv, 0, "set", key, val);
                 }
             }
+        }
+
+        private void SetPropIfChanged(string name, string value, ref string cached)
+        {
+            if (string.Equals(cached, value, StringComparison.Ordinal)) return;
+            cached = value;
+            // Use async FIFO command queue instead of synchronous mpv_set_property_string so the UI thread never blocks on mpv's demuxer lock.
+            LibMpvInterop.CommandAsync(_mpv, 0, "set", name, value);
         }
 
         public void LoadMedia(
@@ -148,21 +217,34 @@ namespace RPS.Media
             bool loop,
             bool cover,
             bool stretchSmall,
-            int rotationDegrees = 0)
+            int rotationDegrees = 0,
+            double alignY = 0.0,
+            bool clearBehindCurtain = false)
         {
             if (_mpv == IntPtr.Zero || string.IsNullOrWhiteSpace(path)) return;
 
             long gen = Interlocked.Increment(ref _loadGeneration);
+            Interlocked.Exchange(ref _fileLoadedGen, 0);
+            _pendingDuration = 0;
+            _renderFallbackTimer.Stop();
+            _presentSettleTimer.Stop();
             _loadWatchdog.Stop();
             _loadWatchdog.Start();
 
-            LibMpvInterop.mpv_set_property_string(_mpv, "mute", mute ? "yes" : "no");
-            LibMpvInterop.mpv_set_property_string(_mpv, "loop-file", (isVideo && loop) ? "inf" : "no");
-            LibMpvInterop.mpv_set_property_string(_mpv, "panscan", cover ? "1.0" : "0.0");
-            LibMpvInterop.mpv_set_property_string(_mpv, "video-unscaled", (!cover && !stretchSmall) ? "downscale-only" : "no");
-            LibMpvInterop.mpv_set_property_string(_mpv, "video-rotate", ((rotationDegrees % 360 + 360) % 360).ToString(CultureInfo.InvariantCulture));
-            LibMpvInterop.mpv_set_property_string(_mpv, "start", (isVideo && startSeconds > 0.1) ? startSeconds.ToString("F2", CultureInfo.InvariantCulture) : "none");
-            LibMpvInterop.mpv_set_property_string(_mpv, "pause", "no");
+            if (clearBehindCurtain)
+            {
+                // Curtain is 100% opaque black: clear the previous frame so it can never flash back.
+                LibMpvInterop.CommandAsync(_mpv, 0, "stop");
+            }
+
+            SetPropIfChanged("mute", mute ? "yes" : "no", ref _lastMute);
+            SetPropIfChanged("loop-file", (isVideo && loop) ? "inf" : "no", ref _lastLoop);
+            SetPropIfChanged("panscan", cover ? "1.0" : "0.0", ref _lastPanscan);
+            SetPropIfChanged("video-align-y", Math.Clamp(alignY, -1.0, 1.0).ToString("F2", CultureInfo.InvariantCulture), ref _lastAlignY);
+            SetPropIfChanged("video-unscaled", (!cover && !stretchSmall) ? "downscale-only" : "no", ref _lastUnscaled);
+            SetPropIfChanged("video-rotate", ((rotationDegrees % 360 + 360) % 360).ToString(CultureInfo.InvariantCulture), ref _lastRotate);
+            SetPropIfChanged("start", (isVideo && startSeconds > 0.1) ? startSeconds.ToString("F2", CultureInfo.InvariantCulture) : "none", ref _lastStart);
+            LibMpvInterop.CommandAsync(_mpv, 0, "set", "pause", "no");
 
             LibMpvInterop.CommandAsync(_mpv, (ulong)gen, "loadfile", path, "replace");
         }
@@ -170,14 +252,49 @@ namespace RPS.Media
         public void SetPaused(bool paused)
         {
             if (_mpv == IntPtr.Zero) return;
-            LibMpvInterop.mpv_set_property_string(_mpv, "pause", paused ? "yes" : "no");
+            LibMpvInterop.CommandAsync(_mpv, 0, "set", "pause", paused ? "yes" : "no");
+        }
+
+        public string GetPropertyString(string name)
+        {
+            if (_mpv == IntPtr.Zero || string.IsNullOrWhiteSpace(name)) return null;
+            IntPtr ptr = LibMpvInterop.mpv_get_property_string(_mpv, name);
+            if (ptr == IntPtr.Zero) return null;
+            try
+            {
+                return Marshal.PtrToStringUTF8(ptr);
+            }
+            finally
+            {
+                LibMpvInterop.mpv_free(ptr);
+            }
+        }
+
+        public double? GetPropertyDouble(string name)
+        {
+            if (_mpv == IntPtr.Zero || string.IsNullOrWhiteSpace(name)) return null;
+            return LibMpvInterop.mpv_get_property(_mpv, name, LibMpvInterop.MpvFormatDouble, out double val) == 0 ? val : null;
         }
 
         public void StopPlayback()
         {
             _loadWatchdog.Stop();
+            _renderFallbackTimer.Stop();
+            _presentSettleTimer.Stop();
             if (_mpv == IntPtr.Zero) return;
             LibMpvInterop.CommandAsync(_mpv, 0, "stop");
+        }
+
+        private void CompleteFileLoaded()
+        {
+            _loadWatchdog.Stop();
+            _renderFallbackTimer.Stop();
+            _presentSettleTimer.Stop();
+            FileLoaded?.Invoke(this, EventArgs.Empty);
+            if (_pendingDuration > 0)
+            {
+                DurationDiscovered?.Invoke(this, _pendingDuration);
+            }
         }
 
         private void StartEventLoop()
@@ -185,7 +302,7 @@ namespace RPS.Media
             _eventCts = new CancellationTokenSource();
             var token = _eventCts.Token;
 
-            Task.Run(() =>
+            _eventTask = Task.Run(() =>
             {
                 while (!token.IsCancellationRequested && _mpv != IntPtr.Zero)
                 {
@@ -196,27 +313,74 @@ namespace RPS.Media
                     if (ev.event_id == LibMpvInterop.MpvEventNone) continue;
                     if (ev.event_id == LibMpvInterop.MpvEventShutdown) break;
 
-                    if (ev.event_id == LibMpvInterop.MpvEventFileLoaded)
+                    if (ev.event_id == LibMpvInterop.MpvEventCommandReply && ev.reply_userdata > 0)
                     {
+                        long replyGen = (long)ev.reply_userdata;
+                        if (ev.error < 0 && replyGen == Interlocked.Read(ref _loadGeneration))
+                        {
+                            int err = ev.error;
+                            BeginInvokeIfAlive(() =>
+                            {
+                                _loadWatchdog.Stop();
+                                _renderFallbackTimer.Stop();
+                                _presentSettleTimer.Stop();
+                                EndFile?.Invoke(this, err);
+                            });
+                        }
+                        else
+                        {
+                            Interlocked.Exchange(ref _ackedCommandGen, replyGen);
+                        }
+                    }
+                    else if (ev.event_id == LibMpvInterop.MpvEventFileLoaded)
+                    {
+                        long latestGen = Interlocked.Read(ref _loadGeneration);
+                        long ackedGen = Interlocked.Read(ref _ackedCommandGen);
+                        if (ackedGen != latestGen) continue;
+
                         double duration = 0;
                         if (LibMpvInterop.mpv_get_property(_mpv, "duration", LibMpvInterop.MpvFormatDouble, out double d) == 0)
                             duration = d;
 
+                        _pendingDuration = duration;
+                        Interlocked.Exchange(ref _fileLoadedGen, ackedGen);
                         BeginInvokeIfAlive(() =>
                         {
-                            _loadWatchdog.Stop();
-                            FileLoaded?.Invoke(this, EventArgs.Empty);
-                            if (duration > 0) DurationDiscovered?.Invoke(this, duration);
+                            if (Interlocked.Read(ref _fileLoadedGen) == Interlocked.Read(ref _loadGeneration))
+                            {
+                                _renderFallbackTimer.Stop();
+                                _renderFallbackTimer.Start();
+                            }
                         });
+                    }
+                    else if (ev.event_id == LibMpvInterop.MpvEventPlaybackRestart)
+                    {
+                        long latestGen = Interlocked.Read(ref _loadGeneration);
+                        if (Interlocked.CompareExchange(ref _fileLoadedGen, 0, latestGen) == latestGen)
+                        {
+                            BeginInvokeIfAlive(() =>
+                            {
+                                if (Interlocked.Read(ref _loadGeneration) != latestGen) return;
+                                _renderFallbackTimer.Stop();
+                                _presentSettleTimer.Stop();
+                                _presentSettleTimer.Start();
+                            });
+                        }
                     }
                     else if (ev.event_id == LibMpvInterop.MpvEventEndFile)
                     {
                         int error = ev.error;
-                        BeginInvokeIfAlive(() =>
+                        if (error < 0 && Interlocked.Read(ref _ackedCommandGen) == Interlocked.Read(ref _loadGeneration))
                         {
-                            _loadWatchdog.Stop();
-                            EndFile?.Invoke(this, error);
-                        });
+                            Interlocked.Exchange(ref _fileLoadedGen, 0);
+                            BeginInvokeIfAlive(() =>
+                            {
+                                _loadWatchdog.Stop();
+                                _renderFallbackTimer.Stop();
+                                _presentSettleTimer.Stop();
+                                EndFile?.Invoke(this, error);
+                            });
+                        }
                     }
                 }
             }, token);
@@ -235,11 +399,16 @@ namespace RPS.Media
                 _disposed = true;
                 _loadWatchdog.Stop();
                 _loadWatchdog.Dispose();
+                _renderFallbackTimer.Stop();
+                _renderFallbackTimer.Dispose();
+                _presentSettleTimer.Stop();
+                _presentSettleTimer.Dispose();
 
                 try { _eventCts?.Cancel(); } catch { }
                 if (_mpv != IntPtr.Zero)
                 {
                     LibMpvInterop.mpv_wakeup(_mpv);
+                    try { _eventTask?.Wait(250); } catch { }
                     LibMpvInterop.mpv_terminate_destroy(_mpv);
                     _mpv = IntPtr.Zero;
                 }

@@ -22,6 +22,7 @@
         <button type="button" class="nav-tab active" data-tab="tabFolders">Folders</button>
         <button type="button" class="nav-tab" data-tab="tabDisplayHdr">Display &amp; HDR</button>
         <button type="button" class="nav-tab" data-tab="tabSlideshow">Slideshow &amp; Transitions</button>
+        <button type="button" class="nav-tab" data-tab="tabIdleTv">Idle TV Mode</button>
         <button type="button" class="nav-tab" data-tab="tabFilters">Orientation &amp; Filters</button>
         <button type="button" class="nav-tab" data-tab="tabMedia">Media &amp; Codecs</button>
         <button type="button" class="nav-tab" data-tab="tabMonitors">Monitors &amp; HUD</button>
@@ -31,10 +32,14 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="dbStatusBadge" class="status-pill">Indexing...</div>
+        <div id="dbStatusBadge" class="status-pill">Checking media index…</div>
+        <div id="saveStatusBadge" class="save-status-pill" aria-live="polite">✓ Auto-save active</div>
         <button type="button" id="btnTestScreensaver" class="btn btn-secondary btn-full">Test Screensaver</button>
         <button type="button" id="btnSetDefaultScreensaver" class="btn btn-secondary btn-full">Set as Default Screensaver</button>
-        <button type="button" id="btnSaveClose" class="btn btn-primary btn-full">Save &amp; Close</button>
+        <div class="sidebar-action-row">
+          <button type="button" id="btnSave" class="btn btn-primary">Save</button>
+          <button type="button" id="btnClose" class="btn btn-secondary">Close</button>
+        </div>
       </div>
     </aside>
 
@@ -292,6 +297,96 @@
           </div>
         </section>
 
+        <!-- IDLE TV MODE -->
+        <section class="tab-panel" id="tabIdleTv">
+          <div class="card">
+            <h2>Idle TV Mode</h2>
+            <p class="muted">An ambient, "smart TV" style display: one photo at a time on a long interval, with the time, date and local weather in the corner. Off by default — turn it on to replace the normal fast slideshow.</p>
+            <div class="toggle-grid">
+              <label class="toggle"><input type="checkbox" id="idleTvMode" data-setting="idleTvMode" /> <span><strong>Enable Idle TV Mode</strong></span></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Photo Presentation</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="idleTvIntervalSeconds">Time per photo (seconds)</label>
+                <input type="number" id="idleTvIntervalSeconds" data-setting="idleTvIntervalSeconds" min="10" max="86400" />
+                <span class="hint">120 = a new photo every 2 minutes.</span>
+              </div>
+              <div class="field">
+                <label for="idleTvFillMode">Screen fill</label>
+                <select id="idleTvFillMode" data-setting="idleTvFillMode">
+                  <option value="smart">Smart (fill when little is cropped, otherwise blurred backdrop)</option>
+                  <option value="blur">Whole photo over a blurred copy of itself</option>
+                  <option value="cover">Always fill the screen (crops edges, keeps the top)</option>
+                  <option value="contain">Whole photo with black bars</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="idleTvFadeMs">Fade between photos (ms)</label>
+                <input type="number" id="idleTvFadeMs" data-setting="idleTvFadeMs" min="200" max="4000" step="100" />
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="idleTvIncludeVideos" data-setting="idleTvIncludeVideos" /> <span>Include videos (default: photos only)</span></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Clock &amp; Date</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="idleTvClockFormat">Time format</label>
+                <select id="idleTvClockFormat" data-setting="idleTvClockFormat">
+                  <option value="auto">Automatic (Windows regional setting)</option>
+                  <option value="12">12-hour</option>
+                  <option value="24">24-hour</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="idleTvCorner">Corner</label>
+                <select id="idleTvCorner" data-setting="idleTvCorner">
+                  <option value="bottom_right">Bottom right</option>
+                  <option value="bottom_left">Bottom left</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-grid mt-sm">
+              <label class="toggle"><input type="checkbox" id="idleTvShowClock" data-setting="idleTvShowClock" /> <span>Show time</span></label>
+              <label class="toggle"><input type="checkbox" id="idleTvShowDate" data-setting="idleTvShowDate" /> <span>Show date</span></label>
+              <label class="toggle"><input type="checkbox" id="idleTvScrim" data-setting="idleTvScrim" /> <span>Soft dark gradient behind text (keeps it readable)</span></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Local Weather</h2>
+            <p class="muted">Current conditions come from Open-Meteo (free, no account). Leave the location empty to use an approximate location from your IP address (one lookup via ipwho.is, cached for a week); enter a city or <code>latitude, longitude</code> to avoid that lookup entirely. Nothing is contacted while Idle TV Mode is off.</p>
+            <div class="toggle-grid">
+              <label class="toggle"><input type="checkbox" id="idleTvShowWeather" data-setting="idleTvShowWeather" /> <span>Show weather</span></label>
+            </div>
+            <div class="form-grid mt-sm">
+              <div class="field">
+                <label for="idleTvLocationQuery">Location (city, or "lat, lon")</label>
+                <input type="text" id="idleTvLocationQuery" data-setting="idleTvLocationQuery" placeholder="e.g. Boston, or 42.36, -71.06 (empty = auto)" />
+              </div>
+              <div class="field">
+                <label for="idleTvTempUnit">Temperature unit</label>
+                <select id="idleTvTempUnit" data-setting="idleTvTempUnit">
+                  <option value="auto">Automatic (Windows region)</option>
+                  <option value="f">Fahrenheit (°F)</option>
+                  <option value="c">Celsius (°C)</option>
+                </select>
+              </div>
+            </div>
+            <div class="btn-row mt-md">
+              <button type="button" id="btnTestWeather" class="btn btn-secondary">Test weather &amp; location</button>
+              <span id="idleWeatherStatus" class="muted"></span>
+            </div>
+          </div>
+        </section>
+
         <!-- MONITORS & HUD -->
         <section class="tab-panel" id="tabMonitors">
           <div class="card">
@@ -316,6 +411,16 @@
               <div class="field">
                 <label for="clockFormatM1">Clock Format (.NET Format)</label>
                 <input type="text" id="clockFormatM1" data-setting="clockFormatM1" placeholder="HH:mm" />
+              </div>
+              <div class="field">
+                <label for="filenameOverlayStyle">HUD Text Style (Filename, EXIF, Index)</label>
+                <select id="filenameOverlayStyle" data-setting="filenameOverlayStyle">
+                  <option value="white_shadow">White text + soft shadow, no background (Default)</option>
+                  <option value="white_plain">White text, no background</option>
+                  <option value="black_plain">Black text, no background</option>
+                  <option value="frosted_dark">White text on frosted dark pill</option>
+                  <option value="frosted_light">Black text on frosted light pill</option>
+                </select>
               </div>
             </div>
             <div class="toggle-grid mt-sm">

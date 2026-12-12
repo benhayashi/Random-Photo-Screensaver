@@ -54,7 +54,10 @@ namespace RPS.Media
                 image.AutoOrient();
                 if (maxDimension > 0 && (image.Width > maxDimension || image.Height > maxDimension))
                 {
-                    image.Resize((uint)maxDimension, (uint)maxDimension);
+                    image.Resize(new MagickGeometry((uint)maxDimension, (uint)maxDimension)
+                    {
+                        IgnoreAspectRatio = false
+                    });
                 }
                 string tmpPath = cachedPath + ".tmp";
                 image.Write(tmpPath, MagickFormat.Png);

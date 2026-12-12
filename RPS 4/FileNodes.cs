@@ -22,8 +22,6 @@ namespace RPS
         private bool onExit = false;
         public readonly FileDatabase fileDatabase;
 
-        private ExifTool.Wrapper exifToolMain;
-
         private readonly AppConfig config;
         private readonly Screensaver screensaver;
 
@@ -40,6 +38,11 @@ namespace RPS
         public long currentSequentialSeedId = -1;
         private bool _initialMediaSignaled = false;
         private int _filesSinceCheckpoint = 0;
+        private readonly Stopwatch _checkpointStopwatch = Stopwatch.StartNew();
+        private readonly Stopwatch _progressReportStopwatch = Stopwatch.StartNew();
+
+        public bool IsIndexing => backgroundWorker != null && backgroundWorker.IsBusy;
+        public int PendingMetadataCount => nrUnprocessedMetadata >= 0 ? nrUnprocessedMetadata : Math.Max(0, fileDatabase.nrMetadataImagesToProcess());
 
         private object bwSender;
         private DoWorkEventArgs bwEvents;
@@ -63,7 +66,6 @@ namespace RPS
                 backgroundWorker.ProgressChanged += progressChanged;
                 backgroundWorker.RunWorkerCompleted += runWorkerCompleted;
 
-                purgeNotMatchingParentFolders(folders);
                 ApplyEffectiveFilter();
                 backgroundWorker.RunWorkerAsync();
             }
@@ -78,17 +80,7 @@ namespace RPS
             int monW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
             int monH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
 
-            string orientationClause = FilterSqlBuilder.BuildOrientationClause(
-                config.GetString("orientationFilter", "all"),
-                config.GetDouble("minAspectRatio", 0),
-                config.GetDouble("maxAspectRatio", 0),
-                monW,
-                monH);
-
-            string combined = FilterSqlBuilder.CombineWhereClauses(
-                orientationClause,
-                config.GetBool("useFilter"),
-                config.GetString("filter"));
+            string combined = FilterSqlBuilder.BuildEffectiveFilter(config, monW, monH);
 
             if (string.IsNullOrWhiteSpace(combined))
                 fileDatabase.clearFilter();
@@ -133,25 +125,24 @@ namespace RPS
             ApplyEffectiveFilter();
         }
 
-        public void exifToolMainStarted()
+        public bool RefreshFileMetadata(long imageId, string path)
         {
-            if (exifToolMain == null)
-            {
-                exifToolMain = new ExifTool.Wrapper(config.GetString("exifTool", @".\vendor\exiftool.exe"));
-                exifToolMain.Starter();
-            }
-        }
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return false;
 
-        public string exifToolCommand(string command)
-        {
-            exifToolMainStarted();
-            return exifToolMain.SendCommand(command);
-        }
-
-        public string exifToolGetMetadata(string command, long imageId)
-        {
-            exifToolMainStarted();
-            return exifToolMain.SendCommand(command);
+            bool isVideo = config.IsVideoFile(path);
+            var meta = MediaMetadataReader.Read(path, isVideo);
+            return fileDatabase.addMetadataToDB(
+                imageId,
+                meta.TabDelimitedMetadata,
+                meta.RawWidth,
+                meta.RawHeight,
+                meta.Orientation,
+                meta.DisplayWidth,
+                meta.DisplayHeight,
+                meta.MediaType,
+                meta.IsHdr,
+                meta.DurationSeconds);
         }
 
         public bool addMetadataToDB(long imageId, string meta)
@@ -172,7 +163,16 @@ namespace RPS
                 if (bwEvents != null) bwEvents.Cancel = true;
                 return true;
             }
-            try { (bwSender as BackgroundWorker)?.ReportProgress(10); } catch { }
+            if (_progressReportStopwatch.ElapsedMilliseconds >= 750)
+            {
+                _progressReportStopwatch.Restart();
+                try
+                {
+                    string snapshot = BuildProgressText();
+                    (bwSender as BackgroundWorker)?.ReportProgress(10, snapshot);
+                }
+                catch { }
+            }
             return false;
         }
 
@@ -270,10 +270,12 @@ namespace RPS
                     screensaver.ShowFirstImageIfEmpty();
                 }
 
-                if (++_filesSinceCheckpoint >= 2500)
+                _filesSinceCheckpoint++;
+                if (_filesSinceCheckpoint >= 1000 || (_filesSinceCheckpoint > 0 && _checkpointStopwatch.ElapsedMilliseconds >= 8000))
                 {
                     _filesSinceCheckpoint = 0;
-                    fileDatabase.storePersistant();
+                    _checkpointStopwatch.Restart();
+                    fileDatabase.TryStorePersistant(timeoutMs: 25);
                 }
             }
             catch (Exception e)
@@ -285,6 +287,7 @@ namespace RPS
         private bool IsFilterActive()
         {
             return config.GetBool("useFilter") ||
+                   config.GetBool("idleTvMode") ||
                    !string.Equals(config.GetString("orientationFilter", "all"), "all", StringComparison.OrdinalIgnoreCase);
         }
 
@@ -308,7 +311,9 @@ namespace RPS
 
                 nrFolders++;
 
-                if (screensaver.action != Screensaver.Actions.Preview && config.GetBool("watchFolders", true))
+                if (screensaver.action != Screensaver.Actions.Preview &&
+                    screensaver.action != Screensaver.Actions.Config &&
+                    config.GetBool("watchFolders", true))
                 {
                     try
                     {
@@ -392,7 +397,7 @@ namespace RPS
             while (dr != null)
             {
                 if (bwCancelled()) return;
-                if (i % 50 == 0) fileDatabase.toggleMetadataTransaction(bwCancelled());
+                if (i % 25 == 0) fileDatabase.toggleMetadataTransaction(bwCancelled());
 
                 long id = Convert.ToInt64(dr["id"]);
                 string path = Convert.ToString(dr["path"]);
@@ -416,6 +421,10 @@ namespace RPS
                 if (!fileDatabase.readOnly)
                 {
                     nrUnprocessedMetadata--;
+                    if (i % 10 == 9)
+                    {
+                        System.Threading.Thread.Sleep(2);
+                    }
                     dr = fileDatabase.nextMetadataLessImage();
                     i++;
                 }
@@ -484,18 +493,44 @@ namespace RPS
 
         private void DoWorkImageFolder(object sender, DoWorkEventArgs e)
         {
-            try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
-            bwSender = sender;
+            // Lower only this worker thread (not the whole process) so playback keeps normal priority.
+            var workerThread = System.Threading.Thread.CurrentThread;
+            var previousPriority = workerThread.Priority;
+            try { workerThread.Priority = System.Threading.ThreadPriority.BelowNormal; } catch { }
+            try
+            {
+                DoWorkImageFolderCore(e);
+            }
+            finally
+            {
+                try { workerThread.Priority = previousPriority; } catch { }
+            }
+        }
+
+        private void DoWorkImageFolderCore(DoWorkEventArgs e)
+        {
+            bwSender = backgroundWorker;
             bwEvents = e;
 
             if (!screensaver.readOnly)
             {
+                purgeNotMatchingParentFolders(folders);
                 processFolders();
+                if (!backgroundWorker.CancellationPending)
+                {
+                    fileDatabase.storePersistant();
+                }
                 processMetadata();
             }
 
-            if (!backgroundWorker.CancellationPending) fileDatabase.purgeMetadata();
             if (!backgroundWorker.CancellationPending)
+            {
+                fileDatabase.purgeMetadata();
+                fileDatabase.storePersistant();
+            }
+            if (!backgroundWorker.CancellationPending &&
+                screensaver.action != Screensaver.Actions.Config &&
+                screensaver.action != Screensaver.Actions.Preview)
             {
                 var wallpaper = new Wallpaper(screensaver);
                 if (wallpaper.changeWallpaper())
@@ -515,7 +550,7 @@ namespace RPS
             }
         }
 
-        private string showProgress()
+        private string BuildProgressText()
         {
             string info = string.Empty;
             long nrFiltered = fileDatabase.nrImagesFilter();
@@ -533,11 +568,27 @@ namespace RPS
             if (screensaver.readOnly)
                 info += $" (Read Only)";
 
+            return info;
+        }
+
+        private string showProgress()
+        {
+            string info = BuildProgressText();
             screensaver.UpdateIndexProgress(info);
             return info;
         }
 
-        private void progressChanged(object sender, ProgressChangedEventArgs e) => showProgress();
+        private void progressChanged(object sender, ProgressChangedEventArgs e)
+        {
+            if (e.UserState is string prebuilt)
+            {
+                screensaver.UpdateIndexProgress(prebuilt);
+            }
+            else
+            {
+                showProgress();
+            }
+        }
 
         private void runWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
         {
@@ -574,9 +625,12 @@ namespace RPS
                 try { w.Dispose(); } catch { }
             }
             watchers.Clear();
-            exifToolMain?.Dispose();
-            fileDatabase.storePersistant();
-            fileDatabase.CloseConnections();
+
+            // Do not block the UI thread if a slow SMB scan holds _dbLock; wait briefly then return cleanly.
+            if (fileDatabase.TryStoreAndClose(timeoutMs: 80))
+            {
+                return;
+            }
         }
     }
 }
